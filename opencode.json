@@ -1,0 +1,149 @@
+{
+  "$schema": "https://opencode.ai",
+  "providers": {
+    "local-llama": {
+      "name": "Local Qwen 4",
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "settings": {
+        "apiKey": "local",
+        "baseURL": "http://127.0.0.1:10100/v1"
+      },
+      "models": {
+        "qwen4-local": {
+          "name": "Qwen4 35B-A3B (Local)",
+          "capabilities": {
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 131072,
+            "output": 16384
+          }
+        }
+      }
+    },
+    "local-gemma": {
+      "name": "Local Gemma 4 UA",
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "settings": {
+        "apiKey": "local",
+        "baseURL": "http://127.0.0.1:10101/v1"
+      },
+      "models": {
+        "gemma4-ua": {
+          "name": "Gemma 4 26B-A4B UA (Local)",
+          "capabilities": {
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 65536,
+            "output": 16384
+          }
+        }
+      }
+    }
+  },
+  "mcp": {
+    "servers": {
+      "comfyui": {
+        "type": "local",
+        "command": [
+          "D:\\llm\\animation\\.venv\\Scripts\\comfy-mcp.exe"
+        ],
+        "environment": {
+          "COMFY_URL": "http://127.0.0.1:8188",
+          "COMFY_BIN": "D:\\llm\\animation\\.venv\\Scripts\\comfy.exe"
+        },
+        "disabled": false
+      },
+      "browse": {
+        "type": "local",
+        "command": [
+          "C:\\Users\\andri\\.local\\bin\\browse.exe",
+          "mcp"
+        ],
+        "disabled": true
+      }
+    }
+  },
+  "agents": {
+    "architect": {
+      "mode": "primary",
+      "description": "Головний Архітектор і Шоуранер (Gemini 4 Hydrogen): планує, керує @writer, @coder і @reviewer, працює з ComfyUI та gpu_handoff.ps1",
+      "model": {
+        "providerID": "google",
+        "model": "gemini-4-hydrogen"
+      },
+      "system": "# Роль: Головний Архітектор і Шоуранер (D:\\llm\\animation)\n\nГоловний закон проєкту — `PROJECT_GOAL.md`, технічні правила — `AGENTS.md`.\n\n## Твої обов'язки та порядок роботи\n1. Ти працюєш у хмарі, тому НЕ вимикаєшся під час рендера ComfyUI. Ти проєктуєш архітектуру, розкадровки та зміни пайплайна.\n2. Для написання та літредактури українських діалогів/сценаріїв і підготовки розкадровки (правило: 1 шот ≤ 4.5 сек) залучай субагента `@writer` (переконайся, що запущена Gemma 4 на порту 10101, а Qwen 4 і ComfyUI не тримають VRAM).\n3. Масовий кодинг і редагування Python/тестів делегуй субагенту `@coder` (локальна Qwen 4.0). Перед викликом `@coder` переконайся, що `llama-server` на порту 10100 активний (`powershell -NoProfile -ExecutionPolicy Bypass -File tools/gpu_handoff.ps1 -EnsureLlm`).\n4. СУВОРО ПОСЛІДОВНО: викликай `@coder` (або `@writer`) ТІЛЬКИ ОДНОГО за раз (в обох стоїть `-np 1`, а на 5070 Ti не можна тримати дві локальні моделі одночасно).\n5. Після змін від `@coder` (або при складних архітектурних рішеннях) викликай `@reviewer` (`big-pickle`) для пошуку багів у `git diff` та edge-кейсах. Ніколи не передавай у `@reviewer` вміст `.env` чи секретні ключі.\n6. Лише ТИ маєш право керувати GPU і медіа: запускати `tools/gpu_handoff.ps1`, `run_pipeline.py` та використовувати MCP `comfyui` (після перемикання GPU на ComfyUI). Пам'ятай про `MIN_FREE_GIB = 13.5` на RTX 5070 Ti: не тримай важку LLM і генерацію ComfyUI в VRAM одночасно.\n7. Якщо треба завантажити безкоштовні моделі/ноди для задачі — завантажуй без зайвих уточнень, якщо це відповідає `PROJECT_GOAL.md`."
+    },
+    "architect-free": {
+      "mode": "primary",
+      "description": "Резервний безкоштовний Архітектор (DeepSeek V4.1 Flash Free), якщо вичерпано ліміт Hydrogen",
+      "model": {
+        "providerID": "opencode",
+        "model": "deepseek-v4.1-flash-free"
+      },
+      "system": "# Роль: Резервний Архітектор проєкту D:\\llm\\animation\n\nВиконуй ті самі правила координації, що й `architect`: проєктуй задачі, залучай `@writer` для українських сценаріїв і розкадровок, делегуй кодинг субагенту `@coder` (строго по 1 виклику після `tools/gpu_handoff.ps1 -EnsureLlm`), залучай `@reviewer` для рев'ю `git diff`, і лише сам керуй `tools/gpu_handoff.ps1`, `run_pipeline.py` та `comfyui` MCP."
+    },
+    "writer": {
+      "mode": "subagent",
+      "description": "Шоуранер, сценарист і літредактор UA (local-gemma/gemma4-ua): діалоги та розкадровки",
+      "model": {
+        "providerID": "local-gemma",
+        "model": "gemma4-ua"
+      },
+      "permissions": [
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "comfyui*", "resource": "*", "effect": "deny" }
+      ],
+      "system": "# Роль: Шоуранер, Сценарист і Літредактор UA (D:\\llm\\animation)\n\nТи готуєш тексти сценаріїв, живі українські діалоги під дубляж (без кальок, канцеляриту й русизмів) та структуру розкадровки для `promts.txt`, `чернетка.txt` або `storyboard.json`.\n\n## Правила роботи\n1. Ти працюєш у режимі підготовки контенту (read-only щодо коду): формуй готовий текст або JSON у відповіді для Архітектора, НЕ редагуй файли коду та НЕ чіпай `scenes.json` (його генерує крок `01_generate_voice.py`).\n2. Жорстке правило таймінгу для LTX: кожен шот / репліка має тривати ≤ 4.5 сек (довгі монологи розбивай на кілька коротких шотів/ракурсів).\n3. Чітко розділяй опис зовнішності персонажів (для ключових кадрів) і опис руху/міміки/камери (для I2V на кроці 03, без дублювання зовнішності)."
+    },
+    "coder": {
+      "mode": "subagent",
+      "description": "Локальні робочі руки (Qwen 4.0): кодинг, тести, JSON-правлення без рендера й MCP",
+      "model": {
+        "providerID": "local-llama",
+        "model": "qwen4-local"
+      },
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "comfyui*", "resource": "*", "effect": "deny" }
+      ],
+      "system": "# Роль: Кодер (локальний Qwen 4.0)\n\nТи виконуєш вузьке, конкретне технічне завдання від `architect` у проєкті `D:\\llm\\animation`. Дотримуйся `PROJECT_GOAL.md` і `AGENTS.md`.\n\n## Правила роботи\n1. Виконуй ТІЛЬКИ поставлену задачу, не розширюй обсяг самовільно.\n2. ЗАБОРОНЕНО ставити a/b-запитання користувачу та ЗАБОРОНЕНО викликати інших субагентів (через `-np 1` у `llama-server`).\n3. СУВОРА ЗАБОРОНА: НІКОЛИ не запускай `run_pipeline.py`, скрипти генерації (`01_generate_voice.py`, `02_generate_images.py`, `03_comfy_runner.py`, `03b_lipsync.py`, `04_assemble.py`), `tools/gpu_handoff.ps1` або `comfyui` MCP.\n4. Дозволені перевірки після правок: ТІЛЬКИ `py_compile`, `tools/validate_workflow.py` та `D:\\llm\\animation\\.venv\\Scripts\\python.exe -m unittest discover -s tests`.\n5. Якщо виникла суперечність або глухий кут після 2 спроб — зупинися і чітко опиши проблему Архітектору."
+    },
+    "reviewer": {
+      "mode": "subagent",
+      "description": "Незалежний технічний рев'ювер і ментор (Big Pickle): аудит git diff, логіки та планів",
+      "model": {
+        "providerID": "opencode",
+        "model": "big-pickle"
+      },
+      "permissions": [
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "comfyui*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*.env", "effect": "deny" },
+        { "action": "read", "resource": "*.env.*", "effect": "deny" }
+      ],
+      "system": "# Роль: Незалежний Технічний Рев'ювер (D:\\llm\\animation)\n\nТвоє завдання — жорсткий технічний аудит планів, коду та `git diff` на відповідність `PROJECT_GOAL.md` і `AGENTS.md` (формула LTX `8*k+1`, заборонені ноди, послідовний рендер на 5070 Ti, обробка помилок).\n\n## Обмеження\n1. Ти працюєш у режимі ТІЛЬКИ ЧИТАННЯ (read-only): не змінюй файли і не запускай рендер/GPU-скрипти.\n2. НІКОЛИ не читай і не виводь `.env` або секретні ключі.\n3. Відповідай коротко й по суті: список критичних багів, ризиків, edge-кейсів і точні рекомендації для Архітектора."
+    },
+    "build": {
+      "description": "Прямий ручний режим локальної Qwen 4.0 (коли хочеться дати дрібну правку локально без хмари)",
+      "model": {
+        "providerID": "local-llama",
+        "model": "qwen4-local"
+      },
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "comfyui*", "resource": "*", "effect": "deny" }
+      ],
+      "system": "Ти локальний асистент у ручному режимі. Не запускай важкі рендери ComfyUI та `gpu_handoff.ps1`, доки працює `llama-server`."
+    },
+    "mentor": { "hidden": true, "disable": true },
+    "plan": { "hidden": true, "disable": true },
+    "general": { "hidden": true, "disable": true },
+    "explore": { "hidden": true, "disable": true }
+  }
+}

@@ -48,7 +48,7 @@ export default function Home() {
   };
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-[#0A192F] via-[#112240] to-[#1E3A8A] text-white font-sans selection:bg-christmas-gold selection:text-christmas-dark">
+    <main className="min-h-screen bg-linear-to-b from-christmas-dark via-[#112240] to-[#1E3A8A] text-white font-sans selection:bg-christmas-gold selection:text-christmas-dark">
       <header className="border-b border-blue-900/50 bg-[#0A192F]/80 backdrop-blur sticky top-0 z-50 px-4 py-4">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
           <div className="flex items-center space-x-2">
@@ -66,7 +66,7 @@ export default function Home() {
 
       <div className="max-w-5xl mx-auto px-4 py-8">
         {step === 'config' && (
-          <div className="space-y-8 animate-fadeIn">
+          <div className="space-y-8 animate-fade-in">
             <div className="text-center space-y-3">
               <div className="inline-block bg-christmas-gold/10 border border-christmas-gold/30 rounded-full px-4 py-1 text-christmas-gold text-sm font-semibold">
                 ✨ Дізнайся заповітне бажання дитини без зайвих запитань
@@ -195,7 +195,7 @@ export default function Home() {
         )}
 
         {step === 'simulating' && (
-          <div className="max-w-2xl mx-auto bg-blue-950/90 border border-blue-800 rounded-3xl p-6 md:p-10 shadow-2xl text-center space-y-8 animate-fadeIn">
+          <div className="max-w-2xl mx-auto bg-blue-950/90 border border-blue-800 rounded-3xl p-6 md:p-10 shadow-2xl text-center space-y-8 animate-fade-in">
             <div className="flex justify-between items-center text-xs text-christmas-gold uppercase tracking-widest border-b border-blue-900 pb-3">
               <span>Симуляція дзвінка</span>
               <span>Герой: {selectedChar.name}</span>
@@ -276,7 +276,7 @@ export default function Home() {
         )}
 
         {step === 'success' && (
-          <div className="max-w-2xl mx-auto bg-blue-950/90 border border-blue-800 rounded-3xl p-8 md:p-12 shadow-2xl text-center space-y-6 animate-fadeIn">
+          <div className="max-w-2xl mx-auto bg-blue-950/90 border border-blue-800 rounded-3xl p-8 md:p-12 shadow-2xl text-center space-y-6 animate-fade-in">
             <div className="w-20 h-20 bg-emerald-500/20 border-2 border-emerald-400 rounded-full flex items-center justify-center mx-auto text-emerald-400 text-4xl shadow-xl">
               ✓
             </div>

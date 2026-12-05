@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "good-css": {
+      "commit": "35e0e8c673854ca34d8e1879038e44834c855dfb",
+      "computedHash": "4326cc3d040bfaa919b1c74c1f28bac4f6850c49af9b016478fcb6dcc9713c02",
+      "skillPath": "skills/good-css/SKILL.md",
+      "source": "vojtaholik/good-css",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -5,18 +5,4 @@ module.exports = {
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/app/**/*.{js,ts,jsx,tsx,mdx}",
   ],
-  theme: {
-    extend: {
-      colors: {
-        christmas: {
-          red: '#D42426',
-          green: '#165B33',
-          gold: '#F8B229',
-          dark: '#0A192F',
-          frost: '#E0F2FE'
-        }
-      }
-    },
-  },
-  plugins: [],
 };
