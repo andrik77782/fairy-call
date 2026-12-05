@@ -5,6 +5,7 @@ import { CHARACTERS, Character } from '../data/characters';
 import { Sparkles, Phone, PhoneCall, ShieldCheck, Gift, Heart, Send, CheckCircle2, Volume2, Video, Mic, Square } from 'lucide-react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
+import { useLlmDialogue } from '../hooks/useLlmDialogue';
 
 export default function Home() {
   const [selectedChar, setSelectedChar] = useState<Character>(CHARACTERS[0]);
@@ -19,6 +20,7 @@ export default function Home() {
 
   const speech = useSpeechRecognition((transcript) => setSimulatedGift(transcript));
   const tts = useSpeechSynthesis();
+  const llm = useLlmDialogue();
 
   // Авто-озвучення: при кожній новій репліці героя говорити останню.
   const { speak } = tts;
@@ -27,6 +29,12 @@ export default function Home() {
     const last = dialogueLog[dialogueLog.length - 1];
     speak(last.text);
   }, [dialogueLog, speak]);
+
+  // Авто-озвучення живої LLM-відповіді героя.
+  useEffect(() => {
+    if (!llm.reply) return;
+    speak(llm.reply);
+  }, [llm.reply, speak]);
 
   const handleStartCall = (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,6 +65,7 @@ export default function Home() {
     if (speech.listening) {
       speech.stop();
     }
+    llm.reset();
     if (!simulatedGift.trim()) {
       setSimulatedGift('Бажання не записано');
     }
@@ -280,6 +289,55 @@ export default function Home() {
                     </div>
                   )}
                 </div>
+
+                {simState === 'asking' && (
+                  <div className="p-4 bg-blue-900/30 rounded-2xl border border-blue-800/60 space-y-3 text-left">
+                    <label className="text-xs font-semibold text-christmas-gold uppercase tracking-wider">
+                      Жива відповідь героя (LLM):
+                    </label>
+                    <div className="flex gap-2 items-stretch">
+                      <input
+                        type="text"
+                        placeholder="Що ти хочеш знайти під ялинкою?"
+                        value={simulatedGift}
+                        onChange={(e) => setSimulatedGift(e.target.value)}
+                        className="flex-1 bg-blue-950 border border-blue-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-christmas-gold"
+                      />
+                      <button
+                        type="button"
+                        disabled={llm.loading}
+                        onClick={() =>
+                          llm.ask(selectedChar.systemPrompt, [
+                            { role: 'user', content: simulatedGift.trim() || 'Дитина ще не сказала свого бажання.' }
+                          ])
+                        }
+                        className={
+                          llm.loading
+                            ? 'shrink-0 px-4 rounded-xl flex items-center justify-center gap-2 bg-blue-900 text-gray-400 cursor-pointer'
+                            : 'shrink-0 px-4 rounded-xl flex items-center justify-center gap-2 bg-christmas-gold hover:opacity-90 text-christmas-dark font-bold cursor-pointer'
+                        }
+                      >
+                        <Sparkles className="w-5 h-5" />
+                        <span>Розкажи герою</span>
+                      </button>
+                    </div>
+                    {(llm.loading || llm.reply) && (
+                      <div className="p-3 rounded-xl bg-christmas-gold/10 border border-christmas-gold/30">
+                        <span className="text-xs font-bold text-christmas-gold">{selectedChar.name} відповідає:</span>
+                        <p className="text-sm text-gray-100 mt-1">
+                          {llm.loading
+                            ? <span className="text-christmas-gold animate-pulse">Герой обдумує...</span>
+                            : llm.reply}
+                        </p>
+                        {!llm.loading && !llm.reply && (
+                          <p className="text-xs text-gray-400 mt-1">
+                            (LLM недоступна — лишаємо шаблонну відповідь героя вище.)
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="p-4 bg-blue-900/50 rounded-2xl border border-blue-700/40 space-y-3 text-left">
                   <label className="text-xs font-semibold text-christmas-gold uppercase tracking-wider">
