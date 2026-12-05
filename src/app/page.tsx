@@ -27,7 +27,7 @@ export default function Home() {
     setTimeout(() => {
       setSimState('connected');
       setDialogueLog([
-        { sender: selectedChar.name, text: selectedChar.greeting.replace('ти', childName) }
+        { sender: selectedChar.name, text: selectedChar.greeting.replaceAll('{name}', childName.trim()) }
       ]);
     }, 3000);
 
@@ -42,7 +42,7 @@ export default function Home() {
 
   const handleFinishSimulation = () => {
     if (!simulatedGift.trim()) {
-      setSimulatedGift('Новий конструктор LEGO / Ляльковий будиночок');
+      setSimulatedGift('Бажання не записано');
     }
     setStep('success');
   };
@@ -177,7 +177,7 @@ export default function Home() {
                   <div className="flex flex-col justify-end">
                     <div className="p-3 bg-blue-900/30 rounded-xl border border-blue-800/40 text-xs text-gray-300 flex items-center gap-2">
                       <Gift className="w-5 h-5 text-christmas-gold shrink-0" />
-                      <span>Батьки отримають звіт за 2 хвилини після завершення дзвінка героя!</span>
+                      <span>Поки що звіт показується лише на екрані — надсилання з'явиться пізніше.</span>
                     </div>
                   </div>
                 </div>
@@ -308,7 +308,7 @@ export default function Home() {
                 </div>
               </div>
               <p className="text-xs text-gray-400 text-center">
-                Копію цього звіту також надіслано на ваш {contactType.toUpperCase()}. Тепер ви знаєте ідеальний подарунок! 🎁
+                Запам'ятайте це бажання або зробіть скриншот 🎁
               </p>
             </div>
 
