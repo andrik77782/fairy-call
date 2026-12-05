@@ -3,17 +3,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 interface UseSpeechSynthesisReturn {
   supported: boolean;                    // чи є window.speechSynthesis
   speaking: boolean;                     // чи говорить зараз
+  hasUkVoice: boolean;                   // чи є в системі український голос
   voices: SpeechSynthesisVoice[];        // доступні голоси
   speak: (text: string, opts?: { lang?: string; rate?: number; pitch?: number }) => void;
   cancel: () => void;
 }
 
-/** Вибрати голос: точний uk-UA → будь-який uk* → перший доступний. */
+/** Вибрати голос: точний uk-UA → будь-який uk* → undefined (без fallback на іншомовний). */
 function pickVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | undefined {
   return (
     voices.find((v) => v.lang === 'uk-UA') ??
-    voices.find((v) => v.lang.startsWith('uk')) ??
-    voices[0]
+    voices.find((v) => v.lang.startsWith('uk'))
   );
 }
 
@@ -22,6 +22,9 @@ export function useSpeechSynthesis(): UseSpeechSynthesisReturn {
   const [speaking, setSpeaking] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+
+  // Чи є в системі український голос (для UI-нотатки).
+  const hasUkVoice = voices.some((v) => v.lang.toLowerCase().startsWith('uk'));
 
   // Тримати свіжий список голосів для speak().
   useEffect(() => {
@@ -52,6 +55,10 @@ export function useSpeechSynthesis(): UseSpeechSynthesisReturn {
       if (!supported) return;
       if (!text.trim()) return;
 
+      // Немає українського голосу — мовчимо, а не озвучуємо іншою мовою.
+      const voice = pickVoice(voicesRef.current);
+      if (!voice) return;
+
       const synth = window.speechSynthesis;
       synth.cancel(); // не чергувати репліки
 
@@ -59,9 +66,7 @@ export function useSpeechSynthesis(): UseSpeechSynthesisReturn {
       utterance.lang = opts?.lang ?? 'uk-UA';
       utterance.rate = opts?.rate ?? 0.95;
       utterance.pitch = opts?.pitch ?? 1.05;
-
-      const voice = pickVoice(voicesRef.current);
-      if (voice) utterance.voice = voice;
+      utterance.voice = voice;
 
       utterance.onstart = () => setSpeaking(true);
       utterance.onend = () => setSpeaking(false);
@@ -78,5 +83,5 @@ export function useSpeechSynthesis(): UseSpeechSynthesisReturn {
     setSpeaking(false);
   }, [supported]);
 
-  return { supported, speaking, voices, speak, cancel };
+  return { supported, speaking, hasUkVoice, voices, speak, cancel };
 }

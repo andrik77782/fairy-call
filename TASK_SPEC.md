@@ -1,93 +1,52 @@
-# TASK_SPEC: Етап 2c — LLM-діалоги героїв (динамічні відповіді)
+# TASK_SPEC: Баги Етапу 2 (ревʼю-фікси)
 
-## Мета
-Відповіді героя генеруються локальною LLM (`llama-server` на 127.0.0.1:10100,
-OpenAI-сумісний `/v1/chat/completions`) замість фіксованих шаблонів у characters.ts.
-Дитина питає «що ти хочеш» — і чує живу відповідь персонажа українською.
+## Баг 1. Таймери не скасовуються
+`handleStartCall` у src/app/page.tsx робить два `setTimeout` (3с і 7с) без збереження ID.
+Якщо дитина тисне «Завершити розмову» раніше 7-ї секунди — питання все одно додається і озвучується після завершення.
+**Фікс:**
+- Зберігати обидва timeout ID у `useRef<(ReturnType<typeof setTimeout>)[]>([])`.
+- У `handleFinishSimulation`: `timersRef.current.forEach(clearTimeout)` + `timersRef.current = []` + `tts.cancel()`.
+- Очистити ті ж таймери при натисканні «Створити новий дзвінок».
 
-## Архітектура
-- **Бекенд-проксі у Vite** (vite.config.js): `server.proxy['/api/llm'] → 'http://127.0.0.1:10100'`
-  з `rewrite`. Це обходить CORS без `--cors-alias` на llama-server.
-- **Новий хук** `useLlmDialogue.ts`: `fetch('/api/llm/v1/chat/completions')` з system-промптом
-  персонажа, історією діалогу та бажанням дитини.
+## Баг 2. LLM-помилка ніколи не показується
+Блок рендериться лише при `llm.loading || llm.reply`, а текст помилки вимагає `!llm.loading && !llm.reply` — при падінні fetch не рендериться нічого.
+**Фікс:**
+- Хук useLlmDialogue: додати стан `error: string | null`.
+- Перевіряти `res.ok`: якщо false → `setError(...)` і НЕ парсити JSON.
+- `catch` → `setError('LLM недоступна')` (не мовчати).
+- Новий `ask()` скидає `error` у null; `reset()` теж очищає error.
+- UI: рендерити блок при `llm.loading || llm.reply || llm.error`; якщо `error && !loading` — показати «LLM недоступна — лишаємо шаблонну відповідь героя вище.»
+
+## Баг 3. Два поля для одного значення
+«Жива відповідь героя (LLM)» і «Режим тестування» обидва пишуть у `simulatedGift`.
+**Фікс:** залишити ОДНЕ поле (блок «Режим тестування» видалити). В єдиному блоці: input + кнопка мікрофона (як у «Режимі тестування») + кнопка «Розкажи герою». Розміщення: input зліва, поруч мікрофон (якщо speech.supported) і кнопка «Розкажи герою». Кнопка «Завершити розмову» — нижче, без змін.
+
+## Баг 4. LLM не має контексту
+Модель не знає імені дитини, віку і не бачить попередніх реплік — розмови фактично немає.
+**Фікс:**
+- У page.tsx будувати історію з `dialogueLog`: репліки героя → `{ role: 'assistant', content: log.text }`, потім `{ role: 'user', content: '<childName> (<childAge> років) каже: <simulatedGift або (мовчить)>' }` (підставити значення змінних, не літерали).
+- Передавати `systemPrompt + SAFETY_RULES` при кожному ask().
+- Додати в src/data/characters.ts експорт `SAFETY_RULES: string` з текстом: «Правила: відповідай ТІЛЬКИ українською. 1-3 короткі речення. Не обіцяй подарунок напевно. Не питай адресу, телефон чи інші особисті дані. На складні теми (смерть, хвороба, війна) м'яко радь поговорити з батьками.»
+
+## Баг 5. Немає українського голосу
+pickVoice падає на `voices[0]` — іншомовна озвучка звучить дивно.
+**Фікс:**
+- pickVoice: прибрати fallback на `voices[0]` → повертає `SpeechSynthesisVoice | undefined`.
+- Хук додає `hasUkVoice: boolean` (чи є voice з `lang.startsWith('uk')`).
+- `speak()`: якщо немає uk-голосу — мовчати (не говорити іншою мовою).
+- UI: якщо `tts.supported && !tts.hasUkVoice` — дрібний текст під кнопкою Volume2: «Український голос у системі не знайдено».
+- Поруч з мікрофоном дрібний текст про приватність: «Мову розпізнає Chrome; аудіо надходить на сервери Google.»
 
 ## Файли
-1. `vite.config.js` — додати proxy (див. нижче).
-2. `src/hooks/useLlmDialogue.ts` — НОВИЙ хук.
-3. `src/app/page.tsx` — блок «Герой говорить» у simulating step.
-4. `src/data/characters.ts` — додати поле `systemPrompt` кожному персонажу.
-
-## 1. vite.config.js proxy
-```js
-server: {
-  proxy: {
-    '/api/llm': {
-      target: 'http://127.0.0.1:10100',
-      changeOrigin: true,
-      rewrite: (path) => path.replace(/^\/api\/llm/, '')
-    }
-  }
-}
-```
-
-## 2. Контракт хука useLlmDialogue
-```ts
-interface LlmMessage { role: 'system' | 'user' | 'assistant'; content: string }
-
-interface UseLlmDialogueReturn {
-  supported: boolean;        // чи є fetch (завжди true у браузері — але лишити для симетрії)
-  loading: boolean;          // чи генерується відповідь зараз
-  reply: string;             // остання згенерована відповідь героя
-  ask: (systemPrompt: string, history: LlmMessage[]) => void;  // запросити відповідь
-  reset: () => void;         // очистити reply
-}
-export function useLlmDialogue(): UseLlmDialogueReturn
-```
-
-Реалізація `ask()`:
-- `fetch('/api/llm/v1/chat/completions', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ messages: [system, ...history], temperature: 0.8, max_tokens: 150 }) })`
-- `loading=true` до відповіді, `false` після (у finally).
-- Парсити `data.choices[0].message.content`.
-- AbortController: `reset()` скасовує поточний fetch.
-- Помилка fetch → `reply` лишається попереднім, loading=false.
-
-## 3. characters.ts — поле systemPrompt
-Додати `systemPrompt: string` до interface `Character` і кожному об'єкту:
-- **Санта**: «Ти — Санта-Клаус. Говориш тепло, весело, трохи старанно (ho-ho-ho).
-  Допоміжний інструмент: записуєш бажання дитини до золотого блокнота і радий,
-  коли дитина чесно каже що хоче.»
-- **Святий Миколай**: «Ти — Святий Миколай. Говориш по-батьківськи, ласкаво,
-  зворушливо. Згадуєш ангелят і солодкі сюрпризи.»
-- **Зимовий Супергерой**: «Ти — Зимовий Супергерой. Говориш як агент штабу:
-  чітко, енергійно, з секретними кодами і місіями.»
-- **Фея Зірок**: «Ти — Фея Зірок. Говориш ніжно, казково, про зорі та мрії.»
-- **Ельф**: «Ти — Головний Ельф Санти. Говориш швидко, бадьоро, з панікою на пошті,
-  але весело.»
-
-## 4. UI у page.tsx (simulating step)
-У блок де зараз лише `dialogueLog` — додати **інтерактивну частину**:
-- Після того як герой задає питання (`simState === 'asking'`), показати:
-  - input «Що ти хочеш знайти під ялинкою?» (або те ж simulatedGift, якщо вже заповнено)
-  - кнопку «Розкажи герою» → `llm.ask(systemPrompt, [{role:'user', content: simulatedGift}])`
-  - блок з `llm.reply` (поки loading — «Герой обдумує...» з анімацією).
-- Якщо `llm.reply` з'явилась — озвучити її через `tts.speak(llm.reply)` (useEffect на reply).
-- Кнопка «Завершити розмову» — лишається, але тепер також зупиняє LLM (`llm.reset()`).
-
-## Обмеження
-- Без нових npm-пакетів.
-- LLM опційна: якщо fetch падає (llama-server не запущений) — показувати fallback-шаблон
-  (існуючий текст з characters.ts greeting + питання).
-- Не ламати існуючий flow: voice input, TTS, success-екран.
+1. src/hooks/useLlmDialogue.ts — error-стан, res.ok.
+2. src/hooks/useSpeechSynthesis.ts — hasUkVoice, speak без uk-голосу.
+3. src/data/characters.ts — SAFETY_RULES.
+4. src/app/page.tsx — таймери, єдине поле, контекст LLM, нотатки приватності/голосу.
 
 ## Перевірки
 1. `npx tsc --noEmit` — 0 помилок.
 2. `npx vite build` — успіх.
-3. Ручна: llama-server жива на 10100 → дитина каже бажання → натискає «Розкажи герою» →
-   чує живу відповідь Санти.
+3. Ручна логіка: завершити до 7-ї секунди → питання НЕ з'являється; вимкнений llama-server → показується «LLM недоступна».
 
 ## Definition of Done
-- Хук існує, типізований, з AbortController.
-- systemPrompt у всіх 5 персонажів.
-- Vite proxy налаштований.
-- UI: input + кнопка + reply + озвучення.
-- tsc + build зелені.
+- Усі 5 багів закриті, tsc + build зелені. Не комітити.

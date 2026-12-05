@@ -1,11 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { CHARACTERS, Character } from '../data/characters';
+import React, { useEffect, useRef, useState } from 'react';
+import { CHARACTERS, Character, SAFETY_RULES } from '../data/characters';
 import { Sparkles, Phone, PhoneCall, ShieldCheck, Gift, Heart, Send, CheckCircle2, Volume2, Video, Mic, Square } from 'lucide-react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
-import { useLlmDialogue } from '../hooks/useLlmDialogue';
+import { useLlmDialogue, LlmMessage } from '../hooks/useLlmDialogue';
 
 export default function Home() {
   const [selectedChar, setSelectedChar] = useState<Character>(CHARACTERS[0]);
@@ -21,6 +21,7 @@ export default function Home() {
   const speech = useSpeechRecognition((transcript) => setSimulatedGift(transcript));
   const tts = useSpeechSynthesis();
   const llm = useLlmDialogue();
+  const timersRef = useRef<(ReturnType<typeof setTimeout>)[]>([]);
 
   // Авто-озвучення: при кожній новій репліці героя говорити останню.
   const { speak } = tts;
@@ -45,26 +46,33 @@ export default function Home() {
     setStep('simulating');
     setSimState('ringing');
 
-    setTimeout(() => {
+    timersRef.current.push(setTimeout(() => {
       setSimState('connected');
       setDialogueLog([
         { sender: selectedChar.name, text: selectedChar.greeting.replaceAll('{name}', childName.trim()) }
       ]);
-    }, 3000);
+    }, 3000));
 
-    setTimeout(() => {
+    timersRef.current.push(setTimeout(() => {
       setSimState('asking');
       setDialogueLog(prev => [
         ...prev,
         { sender: selectedChar.name, text: `Скажи мені по секрету, ${childName}, який подарунок ти найбільше хочеш знайти під ялинкою у цьому році?` }
       ]);
-    }, 7000);
+    }, 7000));
+  };
+
+  const clearTimers = () => {
+    timersRef.current.forEach(clearTimeout);
+    timersRef.current = [];
   };
 
   const handleFinishSimulation = () => {
     if (speech.listening) {
       speech.stop();
     }
+    clearTimers();
+    tts.cancel();
     llm.reset();
     if (!simulatedGift.trim()) {
       setSimulatedGift('Бажання не записано');
@@ -258,20 +266,25 @@ export default function Home() {
                   </div>
                   <div className="flex gap-2">
                     {tts.supported && (
-  <button
-    type="button"
-    onClick={() => {
-      const last = dialogueLog[dialogueLog.length - 1];
-      if (last) tts.speak(last.text);
-    }}
-    title="Повторити"
-    className={`p-2 bg-blue-900 rounded-xl transition cursor-pointer ${
-      tts.speaking ? 'text-christmas-gold animate-pulse' : 'text-christmas-gold/70 hover:text-christmas-gold'
-    }`}
-  >
-    <Volume2 className="w-5 h-5" />
-  </button>
-)}
+                      <div className="flex flex-col items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const last = dialogueLog[dialogueLog.length - 1];
+                            if (last) tts.speak(last.text);
+                          }}
+                          title="Повторити"
+                          className={`p-2 bg-blue-900 rounded-xl transition cursor-pointer ${
+                            tts.speaking ? 'text-christmas-gold animate-pulse' : 'text-christmas-gold/70 hover:text-christmas-gold'
+                          }`}
+                        >
+                          <Volume2 className="w-5 h-5" />
+                        </button>
+                        {!tts.hasUkVoice && (
+                          <span className="text-[10px] text-gray-400">Український голос у системі не знайдено</span>
+                        )}
+                      </div>
+                    )}
                     <span className="p-2 bg-blue-900 rounded-xl text-christmas-gold"><Video className="w-5 h-5" /></span>
                   </div>
                 </div>
@@ -290,27 +303,47 @@ export default function Home() {
                   )}
                 </div>
 
-                {simState === 'asking' && (
+                {(simState === 'connected' || simState === 'asking') && (
                   <div className="p-4 bg-blue-900/30 rounded-2xl border border-blue-800/60 space-y-3 text-left">
                     <label className="text-xs font-semibold text-christmas-gold uppercase tracking-wider">
-                      Жива відповідь героя (LLM):
+                      Що каже дитина у відповідь герою:
                     </label>
                     <div className="flex gap-2 items-stretch">
                       <input
                         type="text"
-                        placeholder="Що ти хочеш знайти під ялинкою?"
+                        placeholder="Наприклад: Хочу робота-трансформера та набір LEGO"
                         value={simulatedGift}
                         onChange={(e) => setSimulatedGift(e.target.value)}
                         className="flex-1 bg-blue-950 border border-blue-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-christmas-gold"
                       />
+                      {speech.supported && (
+                        <button
+                          type="button"
+                          onClick={speech.listening ? speech.stop : speech.start}
+                          title={speech.listening ? "Зупинити запис" : "Сказати бажання вголос"}
+                          className={`shrink-0 px-4 rounded-xl flex items-center justify-center transition cursor-pointer ${
+                            speech.listening
+                              ? "bg-red-500 animate-pulse text-white shadow-lg"
+                              : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                          }`}
+                        >
+                          {speech.listening ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={llm.loading}
-                        onClick={() =>
-                          llm.ask(selectedChar.systemPrompt, [
-                            { role: 'user', content: simulatedGift.trim() || 'Дитина ще не сказала свого бажання.' }
-                          ])
-                        }
+                        onClick={() => {
+                          // Історія розмови: репліки героя → assistant, бажання дитини → user.
+                          const history: LlmMessage[] = [
+                            ...dialogueLog.map((log) => ({ role: 'assistant' as const, content: log.text })),
+                            {
+                              role: 'user',
+                              content: `${childName.trim()} (${childAge} років) каже: ${simulatedGift.trim() || '(мовчить)'}`,
+                            },
+                          ];
+                          llm.ask(selectedChar.systemPrompt + '\n\n' + SAFETY_RULES, history);
+                        }}
                         className={
                           llm.loading
                             ? 'shrink-0 px-4 rounded-xl flex items-center justify-center gap-2 bg-blue-900 text-gray-400 cursor-pointer'
@@ -321,59 +354,39 @@ export default function Home() {
                         <span>Розкажи герою</span>
                       </button>
                     </div>
-                    {(llm.loading || llm.reply) && (
+                    <p className="text-[10px] text-gray-400">
+                      Мову розпізнає Chrome; аудіо надходить на сервери Google.
+                    </p>
+                    {(llm.loading || llm.reply || llm.error) && (
                       <div className="p-3 rounded-xl bg-christmas-gold/10 border border-christmas-gold/30">
-                        <span className="text-xs font-bold text-christmas-gold">{selectedChar.name} відповідає:</span>
-                        <p className="text-sm text-gray-100 mt-1">
-                          {llm.loading
-                            ? <span className="text-christmas-gold animate-pulse">Герой обдумує...</span>
-                            : llm.reply}
-                        </p>
-                        {!llm.loading && !llm.reply && (
-                          <p className="text-xs text-gray-400 mt-1">
-                            (LLM недоступна — лишаємо шаблонну відповідь героя вище.)
-                          </p>
+                        {llm.loading ? (
+                          <p className="text-sm text-christmas-gold animate-pulse">Герой обдумує...</p>
+                        ) : (
+                          <>
+                            {llm.reply && (
+                              <div>
+                                <span className="text-xs font-bold text-christmas-gold">{selectedChar.name} відповідає:</span>
+                                <p className="text-sm text-gray-100 mt-1">{llm.reply}</p>
+                              </div>
+                            )}
+                            {llm.error && (
+                              <p className="text-xs text-gray-400 mt-1">
+                                (LLM недоступна — лишаємо шаблонну відповідь героя вище.)
+                              </p>
+                            )}
+                          </>
                         )}
                       </div>
                     )}
+                    <button
+                      onClick={handleFinishSimulation}
+                      className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-5 h-5" />
+                      <span>Завершити розмову та передати бажання батькам</span>
+                    </button>
                   </div>
                 )}
-
-                <div className="p-4 bg-blue-900/50 rounded-2xl border border-blue-700/40 space-y-3 text-left">
-                  <label className="text-xs font-semibold text-christmas-gold uppercase tracking-wider">
-                    Режим тестування (що каже дитина у відповідь герою):
-                  </label>
-                  <div className="flex gap-2 items-stretch">
-                    <input
-                      type="text"
-                      placeholder="Наприклад: Хочу робота-трансформера та набір LEGO"
-                      value={simulatedGift}
-                      onChange={(e) => setSimulatedGift(e.target.value)}
-                      className="flex-1 bg-blue-950 border border-blue-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-christmas-gold"
-                    />
-                    {speech.supported && (
-                      <button
-                        type="button"
-                        onClick={speech.listening ? speech.stop : speech.start}
-                        title={speech.listening ? "Зупинити запис" : "Сказати бажання вголос"}
-                        className={`shrink-0 px-4 rounded-xl flex items-center justify-center transition cursor-pointer ${
-                          speech.listening
-                            ? "bg-red-500 animate-pulse text-white shadow-lg"
-                            : "bg-emerald-600 hover:bg-emerald-500 text-white"
-                        }`}
-                      >
-                        {speech.listening ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-                      </button>
-                    )}
-                  </div>
-                  <button
-                    onClick={handleFinishSimulation}
-                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition shadow-lg flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-5 h-5" />
-                    <span>Завершити розмову та передати бажання батькам</span>
-                  </button>
-                </div>
               </div>
             )}
           </div>
@@ -417,7 +430,7 @@ export default function Home() {
             </div>
 
             <button
-              onClick={() => { setStep('config'); setSimulatedGift(''); setChildName(''); setDialogueLog([]); }}
+              onClick={() => { clearTimers(); tts.cancel(); setStep('config'); setSimulatedGift(''); setChildName(''); setDialogueLog([]); }}
               className="px-8 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow-lg cursor-pointer"
             >
               Створити новий дзвінок

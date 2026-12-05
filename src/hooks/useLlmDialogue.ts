@@ -9,6 +9,7 @@ interface UseLlmDialogueReturn {
   supported: boolean;
   loading: boolean;
   reply: string;
+  error: string | null;
   ask: (systemPrompt: string, history: LlmMessage[]) => void;
   reset: () => void;
 }
@@ -16,6 +17,7 @@ interface UseLlmDialogueReturn {
 export function useLlmDialogue(): UseLlmDialogueReturn {
   const [loading, setLoading] = useState(false);
   const [reply, setReply] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const ask = useCallback((systemPrompt: string, history: LlmMessage[]) => {
@@ -24,6 +26,7 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
     abortRef.current = controller;
 
     setLoading(true);
+    setError(null);
     fetch('/api/llm/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -34,15 +37,21 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
       }),
       signal: controller.signal,
     })
-      .then((res) => res.json())
+      .then(async (res) => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
       .then((data: any) => {
         const content = data?.choices?.[0]?.message?.content;
         if (typeof content === 'string' && content.trim()) {
           setReply(content.trim());
         }
       })
-      .catch(() => {
-        // fetch упав (llama-server не запущений) — reply лишається попереднім.
+      .catch((err: unknown) => {
+        // Abort при новому ask/reset — не вважаємо помилкою.
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        // fetch упав або res.ok === false — показуємо помилку.
+        setError('LLM недоступна');
       })
       .finally(() => setLoading(false));
   }, []);
@@ -51,6 +60,7 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
     abortRef.current?.abort();
     abortRef.current = null;
     setReply('');
+    setError(null);
     setLoading(false);
   }, []);
 
@@ -65,6 +75,7 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
     supported: typeof fetch !== 'undefined',
     loading,
     reply,
+    error,
     ask,
     reset,
   };
