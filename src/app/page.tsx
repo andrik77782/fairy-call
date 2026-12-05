@@ -1,0 +1,326 @@
+'use client';
+
+import React, { useState } from 'react';
+import { CHARACTERS, Character } from '../data/characters';
+import { Sparkles, Phone, PhoneCall, ShieldCheck, Gift, Heart, Send, CheckCircle2, Volume2, Video } from 'lucide-react';
+
+export default function Home() {
+  const [selectedChar, setSelectedChar] = useState<Character>(CHARACTERS[0]);
+  const [childName, setChildName] = useState('');
+  const [childAge, setChildAge] = useState('7');
+  const [parentContact, setParentContact] = useState('');
+  const [contactType, setContactType] = useState<'telegram' | 'email'>('telegram');
+  const [step, setStep] = useState<'config' | 'simulating' | 'success'>('config');
+  const [simState, setSimState] = useState<'ringing' | 'connected' | 'asking' | 'done'>('ringing');
+  const [dialogueLog, setDialogueLog] = useState<{ sender: string; text: string }[]>([]);
+  const [simulatedGift, setSimulatedGift] = useState('');
+
+  const handleStartCall = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!childName.trim() || !parentContact.trim()) {
+      alert('Будь ласка, заповніть ім\'я дитини та контакти батьків!');
+      return;
+    }
+    setStep('simulating');
+    setSimState('ringing');
+
+    setTimeout(() => {
+      setSimState('connected');
+      setDialogueLog([
+        { sender: selectedChar.name, text: selectedChar.greeting.replace('ти', childName) }
+      ]);
+    }, 3000);
+
+    setTimeout(() => {
+      setSimState('asking');
+      setDialogueLog(prev => [
+        ...prev,
+        { sender: selectedChar.name, text: `Скажи мені по секрету, ${childName}, який подарунок ти найбільше хочеш знайти під ялинкою у цьому році?` }
+      ]);
+    }, 7000);
+  };
+
+  const handleFinishSimulation = () => {
+    if (!simulatedGift.trim()) {
+      setSimulatedGift('Новий конструктор LEGO / Ляльковий будиночок');
+    }
+    setStep('success');
+  };
+
+  return (
+    <main className="min-h-screen bg-gradient-to-b from-[#0A192F] via-[#112240] to-[#1E3A8A] text-white font-sans selection:bg-christmas-gold selection:text-christmas-dark">
+      <header className="border-b border-blue-900/50 bg-[#0A192F]/80 backdrop-blur sticky top-0 z-50 px-4 py-4">
+        <div className="max-w-6xl mx-auto flex items-center justify-between">
+          <div className="flex items-center space-x-2">
+            <span className="text-3xl animate-bounce">🎄</span>
+            <h1 className="text-2xl font-black bg-gradient-to-r from-christmas-gold via-white to-christmas-gold bg-clip-text text-transparent">
+              Казковий Дзвінок
+            </h1>
+          </div>
+          <div className="hidden md:flex items-center space-x-6 text-sm text-christmas-frost">
+            <span className="flex items-center gap-1"><Sparkles className="w-4 h-4 text-christmas-gold" /> Магія Нового Року</span>
+            <span className="flex items-center gap-1"><ShieldCheck className="w-4 h-4 text-emerald-400" /> Безпечно для дітей</span>
+          </div>
+        </div>
+      </header>
+
+      <div className="max-w-5xl mx-auto px-4 py-8">
+        {step === 'config' && (
+          <div className="space-y-8 animate-fadeIn">
+            <div className="text-center space-y-3">
+              <div className="inline-block bg-christmas-gold/10 border border-christmas-gold/30 rounded-full px-4 py-1 text-christmas-gold text-sm font-semibold">
+                ✨ Дізнайся заповітне бажання дитини без зайвих запитань
+              </div>
+              <h2 className="text-4xl md:text-5xl font-extrabold tracking-tight">
+                Замовте дзвінок казкового героя
+              </h2>
+              <p className="text-gray-300 max-w-2xl mx-auto text-lg">
+                Оберіть улюбленого героя, налаштуйте персональне запрошення та отримайте звіт про те, що дитина загадала під ялинку!
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              <h3 className="text-xl font-bold text-christmas-gold flex items-center gap-2">
+                <span>1.</span> Оберіть персонажа для дзвінка:
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {CHARACTERS.map((char) => (
+                  <div
+                    key={char.id}
+                    onClick={() => setSelectedChar(char)}
+                    className={`cursor-pointer rounded-2xl p-5 transition-all duration-300 border-2 relative overflow-hidden flex flex-col justify-between ${
+                      selectedChar.id === char.id
+                        ? 'border-christmas-gold bg-gradient-to-br ' + char.color + ' shadow-2xl scale-[1.02]'
+                        : 'border-blue-900/60 bg-blue-950/40 hover:border-blue-700 hover:bg-blue-900/30'
+                    }`}
+                  >
+                    <div className="absolute top-3 right-3 text-xs px-2.5 py-1 rounded-full bg-black/30 backdrop-blur text-christmas-gold font-medium">
+                      {char.badge}
+                    </div>
+                    <div>
+                      <div className="text-4xl mb-3">{char.avatar}</div>
+                      <h4 className="text-xl font-bold">{char.name}</h4>
+                      <p className="text-xs text-christmas-gold font-semibold uppercase tracking-wider mb-2">{char.templateName}</p>
+                      <p className="text-sm text-gray-200/90">{char.description}</p>
+                    </div>
+                    <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-xs">
+                      <span className="text-gray-300">Шаблон розмови</span>
+                      <span className="font-bold underline">{selectedChar.id === char.id ? 'Обрано ✓' : 'Обрати'}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-blue-950/60 border border-blue-900/60 rounded-3xl p-6 md:p-8 backdrop-blur space-y-6 shadow-xl">
+              <h3 className="text-xl font-bold text-christmas-gold flex items-center gap-2">
+                <span>2.</span> Дані для персоналізації дзвінка:
+              </h3>
+
+              <form onSubmit={handleStartCall} className="space-y-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium text-gray-200">Ім'я дитини:</label>
+                    <input
+                      type="text"
+                      placeholder="Наприклад: Софійка або Максимко"
+                      value={childName}
+                      onChange={(e) => setChildName(e.target.value)}
+                      className="w-full bg-blue-900/40 border border-blue-700/50 rounded-xl px-4 py-3 text-white placeholder-gray-400 focus:outline-none focus:border-christmas-gold transition"
+                      required
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium text-gray-200">Вік дитини:</label>
+                    <select
+                      value={childAge}
+                      onChange={(e) => setChildAge(e.target.value)}
+                      className="w-full bg-blue-900/40 border border-blue-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-christmas-gold transition"
+                    >
+                      {[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(age => (
+                        <option key={age} value={age} className="bg-blue-950 text-white">{age} років</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="space-y-2">
+                    <div className="flex justify-between items-center">
+                      <label className="text-sm font-medium text-gray-200">Куди надіслати результат (що замовила дитина):</label>
+                      <div className="flex gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setContactType('telegram')}
+                          className={`px-3 py-1 rounded-lg transition ${contactType === 'telegram' ? 'bg-christmas-gold text-christmas-dark font-bold' : 'bg-blue-900/50 text-gray-300'}`}
+                        >
+                          Telegram
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setContactType('email')}
+                          className={`px-3 py-1 rounded-lg transition ${contactType === 'email' ? 'bg-christmas-gold text-christmas-dark font-bold' : 'bg-blue-900/50 text-gray-300'}`}
+                        >
+                          Email
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type={contactType === 'email' ? 'email' : 'text'}
+                      placeholder={contactType === 'telegram' ? '@username або телефон' : 'parent@gmail.com'}
+                      value={parentContact}
+                      onChange={(e) => setParentContact(e.target.value)}
+                      className="w-full bg-blue-900/40 border border-blue-700/50 rounded-xl px-4 py-3 text-white placeholder-gray-400 focus:outline-none focus:border-christmas-gold transition"
+                      required
+                    />
+                  </div>
+                  <div className="flex flex-col justify-end">
+                    <div className="p-3 bg-blue-900/30 rounded-xl border border-blue-800/40 text-xs text-gray-300 flex items-center gap-2">
+                      <Gift className="w-5 h-5 text-christmas-gold shrink-0" />
+                      <span>Батьки отримають звіт за 2 хвилини після завершення дзвінка героя!</span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-4 bg-gradient-to-r from-red-600 via-christmas-gold to-amber-500 text-christmas-dark font-extrabold text-lg rounded-2xl shadow-xl hover:opacity-95 transition transform hover:scale-[1.01] flex items-center justify-center gap-3 cursor-pointer"
+                >
+                  <PhoneCall className="w-6 h-6 animate-pulse" />
+                  <span>Почати інтерактивний дзвінок з героєм ({selectedChar.name})</span>
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {step === 'simulating' && (
+          <div className="max-w-2xl mx-auto bg-blue-950/90 border border-blue-800 rounded-3xl p-6 md:p-10 shadow-2xl text-center space-y-8 animate-fadeIn">
+            <div className="flex justify-between items-center text-xs text-christmas-gold uppercase tracking-widest border-b border-blue-900 pb-3">
+              <span>Симуляція дзвінка</span>
+              <span>Герой: {selectedChar.name}</span>
+            </div>
+
+            {simState === 'ringing' && (
+              <div className="py-12 space-y-6">
+                <div className="relative w-32 h-32 mx-auto flex items-center justify-center">
+                  <div className="absolute inset-0 rounded-full bg-christmas-gold/20 animate-ping"></div>
+                  <div className="absolute -inset-4 rounded-full bg-red-600/10 animate-pulse"></div>
+                  <div className="w-28 h-28 rounded-full bg-gradient-to-br from-red-600 to-christmas-gold flex items-center justify-center text-5xl shadow-2xl relative z-10">
+                    {selectedChar.avatar}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <h3 className="text-2xl font-bold">З'єднання з резиденцією героя...</h3>
+                  <p className="text-gray-300 text-sm">Передаємо магічний виклик для {childName} ({childAge} років)</p>
+                </div>
+              </div>
+            )}
+
+            {(simState === 'connected' || simState === 'asking') && (
+              <div className="space-y-6">
+                <div className="flex items-center justify-between bg-blue-900/40 p-4 rounded-2xl border border-blue-800">
+                  <div className="flex items-center gap-3">
+                    <div className="w-14 h-14 rounded-full bg-christmas-gold/20 flex items-center justify-center text-3xl">
+                      {selectedChar.avatar}
+                    </div>
+                    <div className="text-left">
+                      <h4 className="font-bold text-lg">{selectedChar.name}</h4>
+                      <p className="text-xs text-emerald-400 flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Розмова наживо (HD Звук)
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="p-2 bg-blue-900 rounded-xl text-christmas-gold"><Volume2 className="w-5 h-5" /></span>
+                    <span className="p-2 bg-blue-900 rounded-xl text-christmas-gold"><Video className="w-5 h-5" /></span>
+                  </div>
+                </div>
+
+                <div className="bg-blue-900/20 rounded-2xl p-4 h-64 overflow-y-auto space-y-3 text-left border border-blue-900/50">
+                  {dialogueLog.map((log, idx) => (
+                    <div key={idx} className="p-3 rounded-xl bg-blue-900/40 border border-blue-800/40 text-sm space-y-1">
+                      <span className="text-xs font-bold text-christmas-gold">{log.sender}:</span>
+                      <p className="text-gray-100">{log.text}</p>
+                    </div>
+                  ))}
+                  {simState === 'asking' && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 animate-pulse">
+                      ⏳ Герой слухає відповідь дитини...
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 bg-blue-900/50 rounded-2xl border border-blue-700/40 space-y-3 text-left">
+                  <label className="text-xs font-semibold text-christmas-gold uppercase tracking-wider">
+                    Режим тестування (що каже дитина у відповідь герою):
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Наприклад: Хочу робота-трансформера та набір LEGO"
+                    value={simulatedGift}
+                    onChange={(e) => setSimulatedGift(e.target.value)}
+                    className="w-full bg-blue-950 border border-blue-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-christmas-gold"
+                  />
+                  <button
+                    onClick={handleFinishSimulation}
+                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-5 h-5" />
+                    <span>Завершити розмову та передати бажання батькам</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {step === 'success' && (
+          <div className="max-w-2xl mx-auto bg-blue-950/90 border border-blue-800 rounded-3xl p-8 md:p-12 shadow-2xl text-center space-y-6 animate-fadeIn">
+            <div className="w-20 h-20 bg-emerald-500/20 border-2 border-emerald-400 rounded-full flex items-center justify-center mx-auto text-emerald-400 text-4xl shadow-xl">
+              ✓
+            </div>
+            <div className="space-y-2">
+              <h3 className="text-3xl font-black text-christmas-gold">Місія виконана!</h3>
+              <p className="text-gray-300">
+                Дзвінок від <span className="text-white font-bold">{selectedChar.name}</span> для <span className="text-white font-bold">{childName}</span> успішно завершено!
+              </p>
+            </div>
+
+            <div className="bg-blue-900/40 border border-blue-800 rounded-2xl p-6 text-left space-y-4">
+              <h4 className="text-sm font-bold text-christmas-gold uppercase tracking-wider flex items-center gap-2">
+                <Gift className="w-4 h-4" /> Таємний звіт для батьків ({parentContact}):
+              </h4>
+              <div className="bg-blue-950 p-4 rounded-xl border border-blue-900 space-y-2">
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-400">Дитина:</span>
+                  <span className="font-bold">{childName} ({childAge} р.)</span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-400">Персонаж:</span>
+                  <span className="font-bold">{selectedChar.name}</span>
+                </div>
+                <div className="pt-2 border-t border-blue-900">
+                  <span className="text-xs text-christmas-gold block mb-1">Що дитина загадала у розмові:</span>
+                  <p className="text-lg font-extrabold text-emerald-300 bg-emerald-950/40 p-3 rounded-lg border border-emerald-800/50">
+                    "{simulatedGift}"
+                  </p>
+                </div>
+              </div>
+              <p className="text-xs text-gray-400 text-center">
+                Копію цього звіту також надіслано на ваш {contactType.toUpperCase()}. Тепер ви знаєте ідеальний подарунок! 🎁
+              </p>
+            </div>
+
+            <button
+              onClick={() => { setStep('config'); setSimulatedGift(''); setChildName(''); }}
+              className="px-8 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow-lg cursor-pointer"
+            >
+              Створити новий дзвінок
+            </button>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
