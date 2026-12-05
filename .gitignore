@@ -5,6 +5,9 @@ node_modules/
 tsconfig.tsbuildinfo
 *.tsbuildinfo
 
+# OpenCode local config (містить локальні шляхи, не для репо)
+opencode.json
+
 # Next.js
 .next/
 out/
