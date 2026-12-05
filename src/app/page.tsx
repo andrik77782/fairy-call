@@ -2,7 +2,8 @@
 
 import React, { useState } from 'react';
 import { CHARACTERS, Character } from '../data/characters';
-import { Sparkles, Phone, PhoneCall, ShieldCheck, Gift, Heart, Send, CheckCircle2, Volume2, Video } from 'lucide-react';
+import { Sparkles, Phone, PhoneCall, ShieldCheck, Gift, Heart, Send, CheckCircle2, Volume2, Video, Mic, Square } from 'lucide-react';
+import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 
 export default function Home() {
   const [selectedChar, setSelectedChar] = useState<Character>(CHARACTERS[0]);
@@ -14,6 +15,8 @@ export default function Home() {
   const [simState, setSimState] = useState<'ringing' | 'connected' | 'asking' | 'done'>('ringing');
   const [dialogueLog, setDialogueLog] = useState<{ sender: string; text: string }[]>([]);
   const [simulatedGift, setSimulatedGift] = useState('');
+
+  const speech = useSpeechRecognition((transcript) => setSimulatedGift(transcript));
 
   const handleStartCall = (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,6 +44,9 @@ export default function Home() {
   };
 
   const handleFinishSimulation = () => {
+    if (speech.listening) {
+      speech.stop();
+    }
     if (!simulatedGift.trim()) {
       setSimulatedGift('Бажання не записано');
     }
@@ -255,13 +261,29 @@ export default function Home() {
                   <label className="text-xs font-semibold text-christmas-gold uppercase tracking-wider">
                     Режим тестування (що каже дитина у відповідь герою):
                   </label>
-                  <input
-                    type="text"
-                    placeholder="Наприклад: Хочу робота-трансформера та набір LEGO"
-                    value={simulatedGift}
-                    onChange={(e) => setSimulatedGift(e.target.value)}
-                    className="w-full bg-blue-950 border border-blue-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-christmas-gold"
-                  />
+                  <div className="flex gap-2 items-stretch">
+                    <input
+                      type="text"
+                      placeholder="Наприклад: Хочу робота-трансформера та набір LEGO"
+                      value={simulatedGift}
+                      onChange={(e) => setSimulatedGift(e.target.value)}
+                      className="flex-1 bg-blue-950 border border-blue-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-christmas-gold"
+                    />
+                    {speech.supported && (
+                      <button
+                        type="button"
+                        onClick={speech.listening ? speech.stop : speech.start}
+                        title={speech.listening ? "Зупинити запис" : "Сказати бажання вголос"}
+                        className={`shrink-0 px-4 rounded-xl flex items-center justify-center transition cursor-pointer ${
+                          speech.listening
+                            ? "bg-red-500 animate-pulse text-white shadow-lg"
+                            : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                        }`}
+                      >
+                        {speech.listening ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                      </button>
+                    )}
+                  </div>
                   <button
                     onClick={handleFinishSimulation}
                     className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition shadow-lg flex items-center justify-center gap-2 cursor-pointer"

@@ -1,6 +1,10 @@
 # Dependencies
 node_modules/
 
+# TypeScript incremental build info
+tsconfig.tsbuildinfo
+*.tsbuildinfo
+
 # Next.js
 .next/
 out/
