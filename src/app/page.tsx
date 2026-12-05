@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CHARACTERS, Character } from '../data/characters';
 import { Sparkles, Phone, PhoneCall, ShieldCheck, Gift, Heart, Send, CheckCircle2, Volume2, Video, Mic, Square } from 'lucide-react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
+import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
 
 export default function Home() {
   const [selectedChar, setSelectedChar] = useState<Character>(CHARACTERS[0]);
@@ -17,6 +18,15 @@ export default function Home() {
   const [simulatedGift, setSimulatedGift] = useState('');
 
   const speech = useSpeechRecognition((transcript) => setSimulatedGift(transcript));
+  const tts = useSpeechSynthesis();
+
+  // Авто-озвучення: при кожній новій репліці героя говорити останню.
+  const { speak } = tts;
+  useEffect(() => {
+    if (dialogueLog.length === 0) return;
+    const last = dialogueLog[dialogueLog.length - 1];
+    speak(last.text);
+  }, [dialogueLog, speak]);
 
   const handleStartCall = (e: React.FormEvent) => {
     e.preventDefault();
@@ -238,7 +248,21 @@ export default function Home() {
                     </div>
                   </div>
                   <div className="flex gap-2">
-                    <span className="p-2 bg-blue-900 rounded-xl text-christmas-gold"><Volume2 className="w-5 h-5" /></span>
+                    {tts.supported && (
+  <button
+    type="button"
+    onClick={() => {
+      const last = dialogueLog[dialogueLog.length - 1];
+      if (last) tts.speak(last.text);
+    }}
+    title="Повторити"
+    className={`p-2 bg-blue-900 rounded-xl transition cursor-pointer ${
+      tts.speaking ? 'text-christmas-gold animate-pulse' : 'text-christmas-gold/70 hover:text-christmas-gold'
+    }`}
+  >
+    <Volume2 className="w-5 h-5" />
+  </button>
+)}
                     <span className="p-2 bg-blue-900 rounded-xl text-christmas-gold"><Video className="w-5 h-5" /></span>
                   </div>
                 </div>
@@ -335,7 +359,7 @@ export default function Home() {
             </div>
 
             <button
-              onClick={() => { setStep('config'); setSimulatedGift(''); setChildName(''); }}
+              onClick={() => { setStep('config'); setSimulatedGift(''); setChildName(''); setDialogueLog([]); }}
               className="px-8 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow-lg cursor-pointer"
             >
               Створити новий дзвінок

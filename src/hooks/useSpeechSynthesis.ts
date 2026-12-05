@@ -1,0 +1,82 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+interface UseSpeechSynthesisReturn {
+  supported: boolean;                    // чи є window.speechSynthesis
+  speaking: boolean;                     // чи говорить зараз
+  voices: SpeechSynthesisVoice[];        // доступні голоси
+  speak: (text: string, opts?: { lang?: string; rate?: number; pitch?: number }) => void;
+  cancel: () => void;
+}
+
+/** Вибрати голос: точний uk-UA → будь-який uk* → перший доступний. */
+function pickVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | undefined {
+  return (
+    voices.find((v) => v.lang === 'uk-UA') ??
+    voices.find((v) => v.lang.startsWith('uk')) ??
+    voices[0]
+  );
+}
+
+export function useSpeechSynthesis(): UseSpeechSynthesisReturn {
+  const [supported] = useState<boolean>(() => typeof window !== 'undefined' && 'speechSynthesis' in window);
+  const [speaking, setSpeaking] = useState(false);
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+
+  // Тримати свіжий список голосів для speak().
+  useEffect(() => {
+    voicesRef.current = voices;
+  }, [voices]);
+
+  useEffect(() => {
+    if (!supported) return;
+
+    const updateVoices = () => {
+      const list = window.speechSynthesis.getVoices();
+      setVoices(list);
+      voicesRef.current = list;
+    };
+
+    // Chromium повертає [] на першому виклику → слухати voiceschanged.
+    updateVoices();
+    window.speechSynthesis.addEventListener('voiceschanged', updateVoices);
+
+    return () => {
+      window.speechSynthesis.removeEventListener('voiceschanged', updateVoices);
+      window.speechSynthesis.cancel();
+    };
+  }, [supported]);
+
+  const speak = useCallback(
+    (text: string, opts?: { lang?: string; rate?: number; pitch?: number }) => {
+      if (!supported) return;
+      if (!text.trim()) return;
+
+      const synth = window.speechSynthesis;
+      synth.cancel(); // не чергувати репліки
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = opts?.lang ?? 'uk-UA';
+      utterance.rate = opts?.rate ?? 0.95;
+      utterance.pitch = opts?.pitch ?? 1.05;
+
+      const voice = pickVoice(voicesRef.current);
+      if (voice) utterance.voice = voice;
+
+      utterance.onstart = () => setSpeaking(true);
+      utterance.onend = () => setSpeaking(false);
+      utterance.onerror = () => setSpeaking(false);
+
+      synth.speak(utterance);
+    },
+    [supported]
+  );
+
+  const cancel = useCallback(() => {
+    if (!supported) return;
+    window.speechSynthesis.cancel();
+    setSpeaking(false);
+  }, [supported]);
+
+  return { supported, speaking, voices, speak, cancel };
+}

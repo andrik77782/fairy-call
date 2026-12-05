@@ -1,57 +1,58 @@
-# TASK_SPEC: Етап 2a — Голос у браузері (Voice Input)
+# TASK_SPEC: Етап 2b — TTS-озвучка героїв (Web Speech Synthesis)
 
 ## Мета
-Дати дитині змогу сказати бажання вголос замість ручного набору тексту на екрані
-«Режим тестування (що каже дитина у відповідь герою)».
-Розпізнавання — **Web Speech API (SpeechRecognition)** прямо в браузері, без бекенду.
+Герої на екрані розмови мають говорити голосом: привітання і питання озвучуються
+через `window.speechSynthesis` (без бекенду, без нових залежностей).
+Дитина чує героя, а не читає.
 
 ## Файли
-- `src/hooks/useSpeechRecognition.ts` — НОВИЙ: хук для Web Speech API.
-- `src/app/page.tsx` — редагувати блок вводу бажання в `simulating` step.
+- `src/hooks/useSpeechSynthesis.ts` — НОВИЙ: хук для озвучення.
+- `src/app/page.tsx` — додати кнопки озвучення: авто-озвучення реплік героя та ручне «Повторити».
 
 ## Контракт хука
 ```ts
-interface UseSpeechRecognitionReturn {
-  supported: boolean;      // чи є window.SpeechRecognition || webkitSpeechRecognition
-  listening: boolean;      // чи слухає зараз
-  start: () => void;
-  stop: () => void;
+interface UseSpeechSynthesisReturn {
+  supported: boolean;       // чи є window.speechSynthesis
+  speaking: boolean;        // чи говорить зараз
+  voices: SpeechSynthesisVoice[];  // доступні голоси
+  speak: (text: string, opts?: { lang?: string; rate?: number; pitch?: number }) => void;
+  cancel: () => void;
 }
-export function useSpeechRecognition(
-  onResult: (transcript: string) => void,
-  lang?: string            // default 'uk-UA'
-): UseSpeechRecognitionReturn
+export function useSpeechSynthesis(): UseSpeechSynthesisReturn
 ```
 
-Вимоги до хука:
-- Інстанс створюється ЛЕНІВО в `start()` (не під час рендеру), lang = 'uk-UA'.
-- `continuous = false, interimResults = true, maxAlternatives = 1`.
-- `onresult`: при interimResults показувати проміжний текст у `onResult` (останній result);
-  при `isFinal` — фінальний текст.
-- `onerror`/'end': скидати `listening` у false.
-- `useEffect` cleanup: `abort()` при unmount.
-- Не падати, якщо SpeechRecognition немає (supported=false, start/stop — no-op).
+Вимоги:
+- `voices` — через `speechSynthesis.getVoices()`. На Chromium перший виклик повертає []
+  → підписатись на подію `voiceschanged` (з cleanup) і оновлювати стан.
+- `speak()`: спершу `cancel()` (щоб не чергувалось), потім `SpeechSynthesisUtterance`.
+  `lang = opts?.lang ?? 'uk-UA'`. `rate = 0.95`, `pitch = 1.05` за замовчуванням
+  (трохи сповільнено і «казково» для дитячого восприйняття).
+- `onstart` → speaking=true; `onend`/`onerror` → speaking=false.
+- Вибір голосу: шукати voice з `lang === 'uk-UA'` (або `lang.startsWith('uk')`);
+  якщо немає — брати перший доступний (не ігнорувати мовчу).
+- `cancel()` при unmount (useEffect cleanup).
+- SSR-safe (`typeof window`).
 
-## UI у page.tsx (блок «Режим тестування»)
-1. Поруч з input додати кнопку мікрофона:
-   - `supported === false` → кнопка прихована (або disabled з title «Браузер не підтримує голос»).
-   - звичайний стан: `<Mic>` (lucide), `onClick={start}`, зелена підсвітка.
-   - `listening === true`: червона пульсація (`animate-pulse` + `bg-red-500`) і іконка `Square`/`MicOff`, `onClick={stop}`.
-2. Транскрипт пише в той самий стан `simulatedGift` (той же input, дитина бачить текст і може виправити).
-3. Якщо під час `listening` дитина тисне «Завершити розмову» — спершу `stop()`.
-4. Ніяких інших змін у сторінці: стани, тайминги діалогів, success-екран — не чіпати.
+## UI у page.tsx
+1. У блоці діалогу (simulating step, де `dialogueLog`) — при кожній новій репліці героя
+   автоматично озвучувати текст (`useEffect` на `dialogueLog`: озвучувати останній запис).
+2. Поруч з іконками Volume2/Video у картці героя — зробити Volume2 клікабельною кнопкою:
+   `onClick = () => speech.speak(останній текст героя)`. Стан `speaking` →
+   підсвітка кнопки (напр. `text-christmas-gold animate-pulse`).
+3. Кнопка «Озвучити бажання героя» НЕ додається — тільки привітання + питання + повтор реплік.
+4. Якщо `!supported` — Volume2-кнопка прихована (як мікрофон).
 
 ## Обмеження
-- Тільки Web Speech API. Жодних запитів на бекенд, жодних нових залежностей в package.json.
-- TypeScript strict-friendly (strict зараз false, але не ламати).
-- Стилі — наявні Tailwind-класи проєкту (emerald/red/gold).
+- Тільки Web Speech Synthesis. Ніяких нових npm-пакетів.
+- Не чіпати існуючі стани/тайминги/екрани config та success.
+- Мова озвучення завжди 'uk-UA' (репліки українською).
 
 ## Перевірки
 1. `npx tsc --noEmit` — 0 помилок.
-2. `npx vite build` — успішний білд.
-3. `npx vite preview` + ручна перевірка (architect).
+2. `npx vite build` — успіх.
+3. Ручна: Chromium на localhost:5173 — дитина чує Санти/Миколая.
 
 ## Definition of Done
-- Хук існує, типізований, з cleanup.
-- Кнопка мікрофона працює в Chromium (uk-UA), транскрипт з'являється в input.
-- Білд і tsc зелені.
+- Хук існує, типізований, voices через voiceschanged з cleanup.
+- Кожна репліка героя озвучується автоматично; Volume2-кнопка повторює.
+- tsc + build зелені.
