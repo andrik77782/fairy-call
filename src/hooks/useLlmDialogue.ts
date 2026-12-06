@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LLM_BASE_URL } from '../config';
 
 export interface LlmMessage {
   role: 'system' | 'user' | 'assistant';
@@ -27,33 +28,62 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
 
     setLoading(true);
     setError(null);
-    fetch('/api/llm/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messages: [{ role: 'system', content: systemPrompt }, ...history],
-        temperature: 0.8,
-        max_tokens: 150,
-      }),
-      signal: controller.signal,
-    })
-      .then(async (res) => {
+    // Новий ask — стара відповідь прибирається, стрим наполнюється з нуля.
+    setReply('');
+
+    const stream = async () => {
+      try {
+        const res = await fetch(`${LLM_BASE_URL}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            messages: [{ role: 'system', content: systemPrompt }, ...history],
+            temperature: 0.8,
+            max_tokens: 120,
+          }),
+          signal: controller.signal,
+        });
         if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.json();
-      })
-      .then((data: any) => {
-        const content = data?.choices?.[0]?.message?.content;
-        if (typeof content === 'string' && content.trim()) {
-          setReply(content.trim());
+
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          // SSE: ділимо за рядками; останній (можливо) неповний — лишаємо в буфері.
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            const payload = trimmed.slice('data:'.length).trim();
+            if (!payload || payload === '[DONE]') continue;
+            try {
+              const data = JSON.parse(payload);
+              const token = data?.choices?.[0]?.delta?.content;
+              if (typeof token === 'string' && token) {
+                setReply((prev) => prev + token);
+              }
+            } catch {
+              // Неповний/пошкоджений JSON-рядок — пропускаємо.
+            }
+          }
         }
-      })
-      .catch((err: unknown) => {
-        // Abort при новому ask/reset — не вважаємо помилкою.
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+      } catch (err: unknown) {
+        // Abort при новому ask/reset/розмонтуванні — не вважаємо помилкою.
+        if ((err as Error)?.name === 'AbortError') return;
         // fetch упав або res.ok === false — показуємо помилку.
         setError('LLM недоступна');
-      })
-      .finally(() => setLoading(false));
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    void stream();
   }, []);
 
   const reset = useCallback(() => {

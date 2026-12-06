@@ -31,11 +31,24 @@ export default function Home() {
     speak(last.text);
   }, [dialogueLog, speak]);
 
-  // Авто-озвучення живої LLM-відповіді героя.
+  // Авто-озвучення живої LLM-відповіді героя: по реченнях, у міру появи у стримі.
+  const spokenUpToRef = useRef('');
   useEffect(() => {
     if (!llm.reply) return;
-    speak(llm.reply);
-  }, [llm.reply, speak]);
+    // Новий ask: reply починається з нуля — скидаємо вже озвучене.
+    if (!llm.reply.startsWith(spokenUpToRef.current)) {
+      spokenUpToRef.current = '';
+    }
+    // Попереднє речення ще звучить — викаємося; після onend ефект відпрацює далі.
+    if (tts.speaking) return;
+
+    const rest = llm.reply.slice(spokenUpToRef.current.length);
+    // Перше завершене речення: розділник . ! ? + пробіл або кінець рядка.
+    const match = rest.match(/.*?[.!?](?:\s|$)/);
+    if (!match) return;
+    spokenUpToRef.current += match[0];
+    speak(match[0]);
+  }, [llm.reply, tts.speaking, speak]);
 
   const handleStartCall = (e: React.FormEvent) => {
     e.preventDefault();
