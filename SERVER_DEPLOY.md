@@ -1,48 +1,115 @@
-# SERVER_DEPLOY: Як сайт крутиться на сервері
+# SERVER_DEPLOY: ключ тільки на сервері
 
-## Проблема
-SPA (Vite) хоститься статично (Vercel/Netlify/GitHub Pages) — це просто. Але LLM-відповіді
-героя генерує llama-server на локальній RTX 5070 Ti (127.0.0.1:10100). На сервері його немає.
+## Головне правило
+**У публічному клієнті немає API-ключа.** Ключ живе тільки на серверному проксі
+(`server/llmProxy.js` → Vite dev-middleware, `server/index.js` або Vercel Function).
+У браузер потрапляє лише `VITE_LLM_BASE_URL` (за замовчуванням `/api/llm`).
 
-## Рішення: три режими через VITE_LLM_BASE_URL
+Заборонено:
+- `VITE_LLM_API_KEY` або будь-який `VITE_*` з ключем;
+- ключ у `index.html`, `src/`, `dist/`, GitHub Actions secrets, що потрапляють у бандл;
+- прямі запити браузера до `api.z.ai` / іншого платного API з ключем.
 
-### Режим A — локальна розробка (зараз)
-- `VITE_LLM_BASE_URL` не задано → фронт б'є у `/api/llm` → Vite-проксі → llama-server:10100.
-- Швидкість: миттєва (локальна GPU), стримінг вмикає текст одразу.
+`npm run build` після `vite build` запускає `scripts/check-dist-secrets.mjs`:
+якщо в `dist/` знайдено `sk-...`, Bearer-токен, `LLM_API_KEY`, `VITE_LLM_API_KEY`
+або `api.z.ai`, збірка падає.
 
-### Режим B — прод з нашою GPU (tunnel)
-- `cloudflared tunnel --url http://127.0.0.1:10100` дає публічний https-URL.
-- У змінних середовища Vercel: `VITE_LLM_BASE_URL=https://<tunnel>.trycloudflare.com`.
-- Мінус: URL тунелю змінюється; GPU має бути увімкнена. Ок для демо та перших тестів з дітьми.
+## Архітектура
 
-### Режим C — прод без нашої машини (зовнішній API)
-- `VITE_LLM_BASE_URL=https://api.z.ai/api/paas/v4` + Bearer-ключ.
-  ПЕРЕВІРЕНО (06.12.2026): ключ andrik77782 → "Insufficient balance or no resource
-  package. Please recharge." — безкоштовного тарифу немає, потрібне поповнення.
- glm-4.5-flash зник з каталогу (заміна: glm-5.3-flash/flashx).
-  Умова дитячих даних у privacy-policy не перевірена.
-  SAFETY_RULES на сервері та лімітом запитів. Без ключа в запиті режим C не запрацює.
-- Швидкість: 1-3 с на токен-стрім — достатньо для дитячого діалогу.
+```
+Браузер ──POST /api/llm/v1/chat/completions──► проксі (ключ + SAFETY_RULES + ліміти)
+                                                   │
+                                                   ├─► llama-server 127.0.0.1:10100 (режим A/B)
+                                                   └─► зовнішній OpenAI-сумісний API (режим C)
+```
 
-## Чому не власний сервер з GPU
-Vercel/Netlify не дають CUDA. Власний VPS з GPU коштує ~$100+/міс — виправдано після перших
-платних дзвінків (Етап 4). До того — режими B/C.
+Проксі:
+- додає `Authorization: Bearer $LLM_API_KEY` (лише якщо ключ задано);
+- додає канонічні `SAFETY_RULES` до system-повідомлення (клієнт їх не контролює);
+- примусово `stream: true`, `max_tokens` ≤ `MAX_TOKENS` (160), temperature 0..1.2;
+- лімітує: 20 запитів / 10 хв на IP, 4 одночасні, тіло ≤ 32 КБ, ≤ 20 повідомлень;
+- не логує тексти діалогу чи ключ;
+- скасовує upstream, якщо клієнт відключився; таймаут 90 с.
 
-## Швидкість LLM — що вже зроблено
-1. Стримінг: токени з'являються одразу (Етап 2d), очікування зникає візуально.
-2. TTS стартує після першого речення — дитина чує героя, поки модель ще пише решту.
-3. max_tokens=120 — короткі відповіді, менше генерування.
-4. llama-server тримає модель у VRAM (--load-mode none) — ЗАМІРЕНО: 835 мс до першого
-   токена (5 токенів, non-stream), повна коротка відповідь ~1.6 с на RTX 5070 Ti.
+## Режим A — локальна розробка
+```
+npm install
+npm run dev
+```
+Vite піднімає middleware `/api/llm` з тим самим кодом проксі. Upstream за замовчуванням
+`http://127.0.0.1:10100/v1/chat/completions` (llama-server). Ключ не потрібен.
+Перевірка: `npm test` (мок upstream, без GPU).
 
-## Деплой (чекліст)
-- [ ] `vercel login` (CLI є, сесії нема).
-- [ ] `vercel deploy --prod` зі змінними VITE_LLM_BASE_URL.
-- [ ] Альтернатива без логіна: GitHub Pages (actions) + той самий env-трюк через build-time.
+## Режим B — власний сервер (рекомендовано для дитячих даних)
+Один Node-процес віддає `dist/` і проксі:
+```
+npm run build
+LLM_UPSTREAM_URL=http://127.0.0.1:10100/v1/chat/completions npm start
+# http://127.0.0.1:8787
+```
+Для публічного доступу — reverse proxy (Caddy/Nginx) з HTTPS перед `127.0.0.1:8787`.
+Якщо llama-server на іншій машині — тунель (cloudflared) як upstream; ключ усе одно
+лишається на нашому проксі. Дані дітей не йдуть у сторонній API.
 
-## Telegram Mini App (Етап 3) — архітектура
-- Бот (grammY, Node): приймає бажання дитини, надсилає звіт батькам у Telegram.
-- Mini App = той самий SPA, відкритий через Telegram WebApp; `window.Telegram.WebApp.initDataUnsafe`
-  дає ім'я дитини/батьків автоматично.
-- Бекенд бота хоститься окремо (VPS/Fly.io/Railway) — це єдиний реальний сервер у проєкті.
-- llama-server для бота: той самий Режим B/C через env.
+## Режим C — зовнішній OpenAI-сумісний API
+```
+LLM_UPSTREAM_URL=https://api.z.ai/api/paas/v4/chat/completions
+LLM_API_KEY=...        # ТІЛЬКИ серверна змінна
+LLM_MODEL=glm-5.3-flash
+npm start
+```
+Усі запити йдуть через наш проксі; браузер ключа не бачить.
+
+### ⛔ z.ai — BLOCKED для дитячих даних
+Перевірено 06.12.2026:
+- безкоштовного тарифу немає: тестовий ключ → «Insufficient balance or no resource
+  package. Please recharge.»;
+- `glm-4.5-flash` зник з каталогу (заміна: `glm-5.3-flash` / `flashx`);
+- **умови обробки дитячих даних у privacy-policy не прочитані й не підтверджені.**
+До окремого висновку юриста/DPA **не надсилати** ім'я, вік і бажання дитини в z.ai.
+Для перших тестів з дітьми — режим B (власна GPU) або провайдер з договором про
+обробку даних в EU/UA.
+
+## Vercel
+- `api/llm.js` — той самий `createLlmHandler()` як Vercel Function; `vercel.json` переписує
+  `/api/llm/:path*` на `/api/llm`.
+- У Project Settings → Environment Variables додати **без префікса VITE_**:
+  `LLM_UPSTREAM_URL`, `LLM_API_KEY`, `LLM_MODEL`, за потреби `RATE_LIMIT_MAX`,
+  `MAX_CONCURRENT`, `ALLOWED_ORIGINS`.
+- Функція стрімить SSE; `maxDuration` 60 с у `vercel.json`. Тому `api/llm.js`
+  ставить власний таймаут upstream 55 с (можна зменшити через `UPSTREAM_TIMEOUT_MS`)
+  — інакше платформа вбиває функцію раніше, ніж проксі коректно закриє стрім.
+- In-memory rate limit у serverless діє на інстанс, не глобально; для суворого ліміту
+  потрібен Redis/Upstash. Для демо достатньо.
+
+## Відкритий CORS — лише для розробки
+`ALLOWED_ORIGINS=*` дозволяє будь-який сайт викликати ваш проксі (і палити ваші
+ліміти/ключ). У публічному проді задавайте конкретні джерела через кому,
+наприклад `ALLOWED_ORIGINS=https://andrik77782.github.io`.
+
+## GitHub Pages + окремий проксі
+GitHub Pages — лише статика. Варіант:
+1. Проксі на VPS/Vercel: `https://proxy.example.com/api/llm`.
+2. У GitHub Actions: `VITE_LLM_BASE_URL=https://proxy.example.com/api/llm` (це публічний URL, не ключ).
+3. На проксі: `ALLOWED_ORIGINS=https://andrik77782.github.io`.
+Ключ і `SAFETY_RULES` лишаються на проксі.
+
+**Важливо:** для проєктної сторінки `https://andrik77782.github.io/fairy-call/`
+збирайте `npm run build:pages` (Vite base=`/fairy-call/`). Стара збірка `gh-pages`
+посилалася на `/assets/...` від кореня й отримувала 404 — її треба перезібрати.
+
+## Аудит витоку ключа (06.12.2026)
+Перевірено:
+- `dist/` — ключів немає;
+- гілка `gh-pages` (`assets/index-*.js`) — ключів немає (лише рядок `Bearer` у коді,
+  значення ключа не вбудоване);
+- історія git — єдине згадування `sk-` це placeholder `.env.example`
+  (`sk-your-key-here`), справжніх ключів немає;
+- `opencode.json` прибрано з git-індексу (локальний конфіг, не для публічного репо).
+
+Надалі: `npm run build` блокує витік; ключ додавайте лише в серверні env.
+
+## Чому не власний VPS з GPU зараз
+Vercel/Netlify не дають CUDA. VPS з GPU ~$100+/міс — виправдано після перших платних
+дзвінків (Етап 4). До того — режим B на нашій RTX 5070 Ti або режим C після перевірки
+умов провайдера.

@@ -5,8 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
+    "build": "vite build && node scripts/check-dist-secrets.mjs",
+    "build:pages": "vite build --base=/fairy-call/ && node scripts/check-dist-secrets.mjs",
+    "start": "node server/index.js",
+    "preview": "npm run build && node server/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test server/llmProxy.test.mjs",
+    "check:secrets": "node scripts/check-dist-secrets.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.16.0",

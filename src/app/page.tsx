@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CHARACTERS, Character, SAFETY_RULES } from '../data/characters';
+import { CHARACTERS, Character } from '../data/characters';
 import { Sparkles, Phone, PhoneCall, ShieldCheck, Gift, Heart, Send, CheckCircle2, Volume2, Video, Mic, Square } from 'lucide-react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
@@ -32,27 +32,44 @@ export default function Home() {
   // Fallback-репліка озвучується лише один раз за один ask.
   const fallbackSpokenRef = useRef(false);
 
-  const { speak } = tts;
+  // TTS-функції тримаємо в ref: ідентичність speak/cancel не має бути
+  // умовою запуску черги (інакше ефект може запустити її вдруге).
+  const speakRef = useRef(tts.speak);
+  const cancelRef = useRef(tts.cancel);
+  useEffect(() => {
+    speakRef.current = tts.speak;
+    cancelRef.current = tts.cancel;
+  }, [tts.speak, tts.cancel]);
 
   // Взяти наступне речення з черги й говорити; після onend — наступне.
-  const pumpQueue = useCallback(() => {
+  const pumpQueue = useCallback(function pump(): void {
     if (speakingRef.current) return;
     const next = queueRef.current.shift();
     if (next === undefined) return;
     speakingRef.current = true;
-    speak(next, {
+    speakRef.current(next, {
       onEnd: () => {
         speakingRef.current = false;
-        pumpQueue();
+        pump();
       },
     });
-  }, [speak]);
+  }, []);
 
   // Розбити текст на речення й додати в чергу тільки нові.
   const enqueueSentences = useCallback((text: string) => {
-    const rest = text.startsWith(spokenRef.current)
-      ? text.slice(spokenRef.current.length)
-      : text;
+    const spoken = spokenRef.current;
+    let rest: string;
+    if (text.startsWith(spoken)) {
+      rest = text.slice(spoken.length);
+    } else if (spoken.startsWith(text)) {
+      // Відповідь обрізали (finish_reason=length) — нічого нового немає.
+      spokenRef.current = text;
+      return;
+    } else {
+      // Розбіжність (новий ask) — починаємо з нуля.
+      spokenRef.current = '';
+      rest = text;
+    }
     const matches = rest.match(/[^.!?]*[.!?]+(?:\s|$)/g) ?? [];
     for (const sentence of matches) {
       queueRef.current.push(sentence);
@@ -66,6 +83,7 @@ export default function Home() {
     speakingRef.current = false;
     spokenRef.current = '';
     fallbackSpokenRef.current = false;
+    cancelRef.current();
   }, []);
 
   // Баг D: нова репліка героя (привітання/питання) — лише додає в чергу,
@@ -80,8 +98,10 @@ export default function Home() {
   // Авто-озвучення живої LLM-відповіді: завершені речення — у чергу.
   useEffect(() => {
     if (!llm.reply) return;
-    // Новий ask: reply починається з нуля — скидаємо вже озвучене.
-    if (!llm.reply.startsWith(spokenRef.current)) {
+    const spoken = spokenRef.current;
+    // Новий ask (розбіжність) — скидаємо чергу. Обрізання відповіді
+    // (spoken.startsWith(reply)) скидання не потребує.
+    if (!llm.reply.startsWith(spoken) && !spoken.startsWith(llm.reply)) {
       resetSpeechQueue();
     }
     enqueueSentences(llm.reply);
@@ -98,12 +118,13 @@ export default function Home() {
     if (!wasLoadingRef.current) return;
     wasLoadingRef.current = false;
     if (!llm.reply) return;
-    const rest = llm.reply.startsWith(spokenRef.current)
-      ? llm.reply.slice(spokenRef.current.length).trim()
-      : llm.reply.trim();
+    const spoken = spokenRef.current;
+    let rest = '';
+    if (llm.reply.startsWith(spoken)) rest = llm.reply.slice(spoken.length).trim();
+    else if (!spoken.startsWith(llm.reply)) rest = llm.reply.trim();
     if (!rest) return;
     queueRef.current.push(rest);
-    spokenRef.current += rest;
+    spokenRef.current = llm.reply;
     pumpQueue();
   }, [llm.loading, llm.reply, pumpQueue]);
 
@@ -111,8 +132,10 @@ export default function Home() {
   useEffect(() => {
     if (!llm.error || llm.reply) return;
     if (fallbackSpokenRef.current) return;
+    if (speakingRef.current || queueRef.current.length > 0) return;
     const last = dialogueLog[dialogueLog.length - 1];
     if (!last) return;
+    if (spokenRef.current.includes(last.text)) return;
     fallbackSpokenRef.current = true;
     queueRef.current.push(last.text);
     pumpQueue();
@@ -309,8 +332,11 @@ export default function Home() {
                     className="mt-0.5 w-4 h-4 shrink-0 accent-christmas-gold"
                   />
                   <span>
-                    Згоден(-на), що мову дитини розпізнає Chrome на серверах Google,
-                    а звіт зберігається лише на екрані.
+                    Згоден(-на), що: розпізнавання мови дитини виконує Chrome і передає
+                    аудіо на сервери Google; ім’я, вік і текст бажання дитини надсилаються
+                    на LLM-сервер (наш тунель або зовнішній API), щоб герой відповів, і ми
+                    не зберігаємо їх у себе (зовнішній провайдер обробляє текст за своїми
+                    правилами); звіт показується лише на цьому екрані.
                   </span>
                 </label>
 
@@ -370,7 +396,11 @@ export default function Home() {
                           type="button"
                           onClick={() => {
                             const last = dialogueLog[dialogueLog.length - 1];
-                            if (last) tts.speak(last.text);
+                            if (!last) return;
+                            resetSpeechQueue();
+                            queueRef.current.push(last.text);
+                            spokenRef.current = last.text;
+                            pumpQueue();
                           }}
                           title="Повторити"
                           className={`p-2 bg-blue-900 rounded-xl transition cursor-pointer ${
@@ -379,9 +409,7 @@ export default function Home() {
                         >
                           <Volume2 className="w-5 h-5" />
                         </button>
-                        {!tts.hasUkVoice && (
-                          <span className="text-[10px] text-gray-400">Український голос у системі не знайдено</span>
-                        )}
+
                       </div>
                     )}
                     <span className="p-2 bg-blue-900 rounded-xl text-christmas-gold"><Video className="w-5 h-5" /></span>
@@ -401,6 +429,32 @@ export default function Home() {
                     </div>
                   )}
                 </div>
+
+                {tts.supported && (!tts.hasUkVoice || tts.usingFallbackVoice) && (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs text-amber-200 space-y-2 text-left">
+                    <p>
+                      <strong>Немає українського голосу в цьому браузері.</strong>{' '}
+                      {tts.usingFallbackVoice
+                        ? 'Герой говорить резервним голосом — можливо, з іншою вимовою.'
+                        : 'Герой може мовчати, але весь текст відповіді завжди видно на екрані.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const last = dialogueLog[dialogueLog.length - 1];
+                        if (!last) return;
+                        // Через ту саму чергу, щоб speakingRef не розсинхронізувався.
+                        resetSpeechQueue();
+                        queueRef.current.push(last.text);
+                        spokenRef.current = last.text;
+                        pumpQueue();
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 font-semibold cursor-pointer"
+                    >
+                      Спробувати озвучити ще раз
+                    </button>
+                  </div>
+                )}
 
                 {(simState === 'connected' || simState === 'asking') && (
                   <div className="p-4 bg-blue-900/30 rounded-2xl border border-blue-800/60 space-y-3 text-left">
@@ -442,7 +496,7 @@ export default function Home() {
                             },
                           ];
                           resetSpeechQueue();
-                          llm.ask(selectedChar.systemPrompt + '\n\n' + SAFETY_RULES, history);
+                          llm.ask(selectedChar.systemPrompt, history);
                         }}
                         className={
                           llm.loading
@@ -471,7 +525,7 @@ export default function Home() {
                             )}
                             {llm.error && (
                               <p className="text-xs text-gray-400 mt-1">
-                                (LLM недоступна — лишаємо шаблонну відповідь героя вище.)
+                                {llm.error} — лишаємо шаблонну відповідь героя вище.
                               </p>
                             )}
                           </>

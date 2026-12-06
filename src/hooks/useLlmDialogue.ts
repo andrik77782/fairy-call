@@ -10,8 +10,8 @@ export interface LlmMessage {
 function truncateToLastSentence(text: string): string {
   const re = /[.!?]/g;
   let lastIdx = -1;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) lastIdx = m.index;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) lastIdx = match.index;
   return lastIdx === -1 ? text : text.slice(0, lastIdx + 1);
 }
 
@@ -34,22 +34,21 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const isCurrent = () => abortRef.current === controller;
 
     setLoading(true);
     setError(null);
-    // Новий ask — стара відповідь прибирається, стрим наполнюється з нуля.
+    // Новий ask — стара відповідь прибирається, стрим наповнюється з нуля.
     setReply('');
 
-    const apiKey = import.meta.env.VITE_LLM_API_KEY;
-
     const stream = async () => {
+      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+      let readerClosed = false;
+
       try {
         const res = await fetch(`${LLM_BASE_URL}/v1/chat/completions`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             messages: [{ role: 'system', content: systemPrompt }, ...history],
             temperature: 0.8,
@@ -57,53 +56,95 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
           }),
           signal: controller.signal,
         });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
 
-        const reader = res.body!.getReader();
+        if (!res.ok) {
+          let message = `LLM недоступна (HTTP ${res.status})`;
+          try {
+            const data = await res.json();
+            if (data && typeof data.error === 'string' && data.error.trim()) message = data.error.trim();
+          } catch {
+            // Тіло помилки не JSON — лишаємо HTTP-код.
+          }
+          throw new Error(message);
+        }
+        if (!res.body) throw new Error('LLM повернула порожню відповідь');
+
+        reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
-
         let lengthReached = false;
-        for (;;) {
+        let stop = false;
+
+        const handleLine = (line: string) => {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) return;
+          const payload = trimmed.slice('data:'.length).trim();
+          if (!payload) return;
+          if (payload === '[DONE]') {
+            stop = true;
+            return;
+          }
+          try {
+            const data = JSON.parse(payload);
+            const choice = data?.choices?.[0];
+            const token = choice?.delta?.content;
+            if (typeof token === 'string' && token && isCurrent()) {
+              setReply((prev) => prev + token);
+            }
+            // finish_reason === 'length' — модель обірвалася: зупиняємо стрим.
+            if (choice?.finish_reason === 'length') lengthReached = true;
+          } catch {
+            // Неповний/пошкоджений JSON-рядок — пропускаємо.
+          }
+        };
+
+        while (!stop) {
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            // Декодуємо залишок і обробляємо останній рядок без \n.
+            buffer += decoder.decode();
+            for (const line of buffer.split('\n')) handleLine(line);
+            readerClosed = true;
+            break;
+          }
+          if (!isCurrent()) {
+            // Цей ask уже скасовано новішим — не чіпаємо стан.
+            break;
+          }
           buffer += decoder.decode(value, { stream: true });
 
           // SSE: ділимо за рядками; останній (можливо) неповний — лишаємо в буфері.
           const lines = buffer.split('\n');
           buffer = lines.pop() ?? '';
           for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data:')) continue;
-            const payload = trimmed.slice('data:'.length).trim();
-            if (!payload || payload === '[DONE]') continue;
-            try {
-              const data = JSON.parse(payload);
-              const token = data?.choices?.[0]?.delta?.content;
-              if (typeof token === 'string' && token) {
-                setReply((prev) => prev + token);
-              }
-              // finish_reason === 'length' — модель обірвалася: зупиняємо стрим.
-              if (data?.choices?.[0]?.finish_reason === 'length') {
-                lengthReached = true;
-              }
-            } catch {
-              // Неповний/пошкоджений JSON-рядок — пропускаємо.
-            }
+            handleLine(line);
+            if (stop) break;
           }
           if (lengthReached) break;
         }
-        if (lengthReached) {
+
+        // Обрізали відповідь або побачили [DONE] — закриваємо потік,
+        // інакше браузер тримає з'єднання й reader до кінця.
+        if (reader && !readerClosed) {
+          await reader.cancel().catch(() => {});
+          readerClosed = true;
+        }
+
+        if (lengthReached && isCurrent()) {
           // Обрізаємо до останнього повного речення (якщо немає — лишаємо як є).
           setReply((prev) => truncateToLastSentence(prev));
         }
       } catch (err: unknown) {
         // Abort при новому ask/reset/розмонтуванні — не вважаємо помилкою.
         if ((err as Error)?.name === 'AbortError') return;
-        // fetch упав або res.ok === false — показуємо помилку.
-        setError('LLM недоступна');
+        if (isCurrent()) {
+          setError(err instanceof Error && err.message ? err.message : 'LLM недоступна');
+        }
       } finally {
-        setLoading(false);
+        if (reader && !readerClosed) {
+          await reader.cancel().catch(() => {});
+        }
+        if (isCurrent()) setLoading(false);
       }
     };
 
