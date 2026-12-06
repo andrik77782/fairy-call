@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CHARACTERS, Character, SAFETY_RULES } from '../data/characters';
 import { Sparkles, Phone, PhoneCall, ShieldCheck, Gift, Heart, Send, CheckCircle2, Volume2, Video, Mic, Square } from 'lucide-react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
@@ -13,6 +13,7 @@ export default function Home() {
   const [childAge, setChildAge] = useState('7');
   const [parentContact, setParentContact] = useState('');
   const [contactType, setContactType] = useState<'telegram' | 'email'>('telegram');
+  const [consent, setConsent] = useState(false);
   const [step, setStep] = useState<'config' | 'simulating' | 'success'>('config');
   const [simState, setSimState] = useState<'ringing' | 'connected' | 'asking' | 'done'>('ringing');
   const [dialogueLog, setDialogueLog] = useState<{ sender: string; text: string }[]>([]);
@@ -23,37 +24,108 @@ export default function Home() {
   const llm = useLlmDialogue();
   const timersRef = useRef<(ReturnType<typeof setTimeout>)[]>([]);
 
-  // Авто-озвучення: при кожній новій репліці героя говорити останню.
+  // TTS-черга: репліки героя не обривають одна одну, а чергуються.
+  const queueRef = useRef<string[]>([]);
+  const speakingRef = useRef(false);
+  // Текст, що вже пішов у чергу/прозвучав — щоб не ставити речення двічі.
+  const spokenRef = useRef('');
+  // Fallback-репліка озвучується лише один раз за один ask.
+  const fallbackSpokenRef = useRef(false);
+
   const { speak } = tts;
+
+  // Взяти наступне речення з черги й говорити; після onend — наступне.
+  const pumpQueue = useCallback(() => {
+    if (speakingRef.current) return;
+    const next = queueRef.current.shift();
+    if (next === undefined) return;
+    speakingRef.current = true;
+    speak(next, {
+      onEnd: () => {
+        speakingRef.current = false;
+        pumpQueue();
+      },
+    });
+  }, [speak]);
+
+  // Розбити текст на речення й додати в чергу тільки нові.
+  const enqueueSentences = useCallback((text: string) => {
+    const rest = text.startsWith(spokenRef.current)
+      ? text.slice(spokenRef.current.length)
+      : text;
+    const matches = rest.match(/[^.!?]*[.!?]+(?:\s|$)/g) ?? [];
+    for (const sentence of matches) {
+      queueRef.current.push(sentence);
+      spokenRef.current += sentence;
+    }
+  }, []);
+
+  // Скинути чергу і вже озвучене (новий ask — reply починається з нуля).
+  const resetSpeechQueue = useCallback(() => {
+    queueRef.current = [];
+    speakingRef.current = false;
+    spokenRef.current = '';
+    fallbackSpokenRef.current = false;
+  }, []);
+
+  // Баг D: нова репліка героя (привітання/питання) — лише додає в чергу,
+  // тож привітання договорить, а питання зачекає у черзі.
   useEffect(() => {
     if (dialogueLog.length === 0) return;
     const last = dialogueLog[dialogueLog.length - 1];
-    speak(last.text);
-  }, [dialogueLog, speak]);
+    enqueueSentences(last.text);
+    pumpQueue();
+  }, [dialogueLog, enqueueSentences, pumpQueue]);
 
-  // Авто-озвучення живої LLM-відповіді героя: по реченнях, у міру появи у стримі.
-  const spokenUpToRef = useRef('');
+  // Авто-озвучення живої LLM-відповіді: завершені речення — у чергу.
   useEffect(() => {
     if (!llm.reply) return;
     // Новий ask: reply починається з нуля — скидаємо вже озвучене.
-    if (!llm.reply.startsWith(spokenUpToRef.current)) {
-      spokenUpToRef.current = '';
+    if (!llm.reply.startsWith(spokenRef.current)) {
+      resetSpeechQueue();
     }
-    // Попереднє речення ще звучить — викаємося; після onend ефект відпрацює далі.
-    if (tts.speaking) return;
+    enqueueSentences(llm.reply);
+    pumpQueue();
+  }, [llm.reply, enqueueSentences, pumpQueue, resetSpeechQueue]);
 
-    const rest = llm.reply.slice(spokenUpToRef.current.length);
-    // Перше завершене речення: розділник . ! ? + пробіл або кінець рядка.
-    const match = rest.match(/.*?[.!?](?:\s|$)/);
-    if (!match) return;
-    spokenUpToRef.current += match[0];
-    speak(match[0]);
-  }, [llm.reply, tts.speaking, speak]);
+  // Хвіст без розділового знака: коли LLM добігла кінця — домовляємо остаток.
+  const wasLoadingRef = useRef(false);
+  useEffect(() => {
+    if (llm.loading) {
+      wasLoadingRef.current = true;
+      return;
+    }
+    if (!wasLoadingRef.current) return;
+    wasLoadingRef.current = false;
+    if (!llm.reply) return;
+    const rest = llm.reply.startsWith(spokenRef.current)
+      ? llm.reply.slice(spokenRef.current.length).trim()
+      : llm.reply.trim();
+    if (!rest) return;
+    queueRef.current.push(rest);
+    spokenRef.current += rest;
+    pumpQueue();
+  }, [llm.loading, llm.reply, pumpQueue]);
+
+  // Баг C: LLM недоступна — озвучити шаблонну репліку героя (один раз за ask).
+  useEffect(() => {
+    if (!llm.error || llm.reply) return;
+    if (fallbackSpokenRef.current) return;
+    const last = dialogueLog[dialogueLog.length - 1];
+    if (!last) return;
+    fallbackSpokenRef.current = true;
+    queueRef.current.push(last.text);
+    pumpQueue();
+  }, [llm.error, llm.reply, dialogueLog, pumpQueue]);
 
   const handleStartCall = (e: React.FormEvent) => {
     e.preventDefault();
     if (!childName.trim() || !parentContact.trim()) {
       alert('Будь ласка, заповніть ім\'я дитини та контакти батьків!');
+      return;
+    }
+    if (!consent) {
+      alert('Підтвердіть згоду батьків, щоб почати дзвінок.');
       return;
     }
     setStep('simulating');
@@ -86,6 +158,7 @@ export default function Home() {
     }
     clearTimers();
     tts.cancel();
+    resetSpeechQueue();
     llm.reset();
     if (!simulatedGift.trim()) {
       setSimulatedGift('Бажання не записано');
@@ -228,6 +301,19 @@ export default function Home() {
                   </div>
                 </div>
 
+                <label className="flex items-start gap-3 text-sm text-gray-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={consent}
+                    onChange={(e) => setConsent(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 shrink-0 accent-christmas-gold"
+                  />
+                  <span>
+                    Згоден(-на), що мову дитини розпізнає Chrome на серверах Google,
+                    а звіт зберігається лише на екрані.
+                  </span>
+                </label>
+
                 <button
                   type="submit"
                   className="w-full py-4 bg-gradient-to-r from-red-600 via-christmas-gold to-amber-500 text-christmas-dark font-extrabold text-lg rounded-2xl shadow-xl hover:opacity-95 transition transform hover:scale-[1.01] flex items-center justify-center gap-3 cursor-pointer"
@@ -355,6 +441,7 @@ export default function Home() {
                               content: `${childName.trim()} (${childAge} років) каже: ${simulatedGift.trim() || '(мовчить)'}`,
                             },
                           ];
+                          resetSpeechQueue();
                           llm.ask(selectedChar.systemPrompt + '\n\n' + SAFETY_RULES, history);
                         }}
                         className={
@@ -443,7 +530,7 @@ export default function Home() {
             </div>
 
             <button
-              onClick={() => { clearTimers(); tts.cancel(); setStep('config'); setSimulatedGift(''); setChildName(''); setDialogueLog([]); }}
+              onClick={() => { clearTimers(); tts.cancel(); resetSpeechQueue(); setStep('config'); setSimulatedGift(''); setChildName(''); setDialogueLog([]); }}
               className="px-8 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow-lg cursor-pointer"
             >
               Створити новий дзвінок

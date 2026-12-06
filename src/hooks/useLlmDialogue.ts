@@ -6,6 +6,15 @@ export interface LlmMessage {
   content: string;
 }
 
+/** Обрізати текст до останнього повного речення (розділовий знак . ! ?). Немає — лишити як є. */
+function truncateToLastSentence(text: string): string {
+  const re = /[.!?]/g;
+  let lastIdx = -1;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) lastIdx = m.index;
+  return lastIdx === -1 ? text : text.slice(0, lastIdx + 1);
+}
+
 interface UseLlmDialogueReturn {
   supported: boolean;
   loading: boolean;
@@ -31,11 +40,16 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
     // Новий ask — стара відповідь прибирається, стрим наполнюється з нуля.
     setReply('');
 
+    const apiKey = import.meta.env.VITE_LLM_API_KEY;
+
     const stream = async () => {
       try {
         const res = await fetch(`${LLM_BASE_URL}/v1/chat/completions`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+          },
           body: JSON.stringify({
             messages: [{ role: 'system', content: systemPrompt }, ...history],
             temperature: 0.8,
@@ -49,6 +63,7 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
         const decoder = new TextDecoder();
         let buffer = '';
 
+        let lengthReached = false;
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -68,10 +83,19 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
               if (typeof token === 'string' && token) {
                 setReply((prev) => prev + token);
               }
+              // finish_reason === 'length' — модель обірвалася: зупиняємо стрим.
+              if (data?.choices?.[0]?.finish_reason === 'length') {
+                lengthReached = true;
+              }
             } catch {
               // Неповний/пошкоджений JSON-рядок — пропускаємо.
             }
           }
+          if (lengthReached) break;
+        }
+        if (lengthReached) {
+          // Обрізаємо до останнього повного речення (якщо немає — лишаємо як є).
+          setReply((prev) => truncateToLastSentence(prev));
         }
       } catch (err: unknown) {
         // Abort при новому ask/reset/розмонтуванні — не вважаємо помилкою.

@@ -5,7 +5,7 @@ interface UseSpeechSynthesisReturn {
   speaking: boolean;                     // чи говорить зараз
   hasUkVoice: boolean;                   // чи є в системі український голос
   voices: SpeechSynthesisVoice[];        // доступні голоси
-  speak: (text: string, opts?: { lang?: string; rate?: number; pitch?: number }) => void;
+  speak: (text: string, opts?: { lang?: string; rate?: number; pitch?: number; onEnd?: () => void }) => void;
   cancel: () => void;
 }
 
@@ -51,13 +51,13 @@ export function useSpeechSynthesis(): UseSpeechSynthesisReturn {
   }, [supported]);
 
   const speak = useCallback(
-    (text: string, opts?: { lang?: string; rate?: number; pitch?: number }) => {
-      if (!supported) return;
-      if (!text.trim()) return;
+    (text: string, opts?: { lang?: string; rate?: number; pitch?: number; onEnd?: () => void }) => {
+      if (!supported) { opts?.onEnd?.(); return; }
+      if (!text.trim()) { opts?.onEnd?.(); return; }
 
       // Немає українського голосу — мовчимо, а не озвучуємо іншою мовою.
       const voice = pickVoice(voicesRef.current);
-      if (!voice) return;
+      if (!voice) { opts?.onEnd?.(); return; }
 
       const synth = window.speechSynthesis;
       synth.cancel(); // не чергувати репліки
@@ -69,8 +69,12 @@ export function useSpeechSynthesis(): UseSpeechSynthesisReturn {
       utterance.voice = voice;
 
       utterance.onstart = () => setSpeaking(true);
-      utterance.onend = () => setSpeaking(false);
-      utterance.onerror = () => setSpeaking(false);
+      const finish = () => {
+        setSpeaking(false);
+        opts?.onEnd?.();
+      };
+      utterance.onend = finish;
+      utterance.onerror = finish;
 
       synth.speak(utterance);
     },
