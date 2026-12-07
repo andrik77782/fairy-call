@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState, FormEvent } from 'reac
 import { CHARACTERS, Character } from '../data/characters';
 import { Sparkles, Phone, PhoneCall, ShieldCheck, Gift, Heart, Volume2, Video, Mic, Square, Snowflake } from 'lucide-react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
-import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
+import { useServerSpeech } from '../hooks/useServerSpeech';
 import { useLlmDialogue, LlmMessage } from '../hooks/useLlmDialogue';
 
 const IMG_HEART = 'https://tryjuice.ai/api/photos/906f1740-f3d2-4b14-9c20-7d92946e505e/0.webp';
@@ -92,7 +92,7 @@ export default function Home() {
   };
 
   const speech = useSpeechRecognition((transcript) => setSimulatedGift(transcript));
-  const tts = useSpeechSynthesis();
+  const tts = useServerSpeech();
   const llm = useLlmDialogue();
   const timersRef = useRef<(ReturnType<typeof setTimeout>)[]>([]);
 
@@ -138,8 +138,12 @@ export default function Home() {
     }
     const matches = rest.match(/[^.!?]*[.!?]+(?:\s|$)/g) ?? [];
     for (const sentence of matches) {
-      queueRef.current.push(sentence);
-      spokenRef.current += sentence;
+      // Серверний TTS приймає ~200 символів за раз: довгі речення ділимо.
+      const parts = sentence.match(/[\s\S]{1,180}(?:\s|$)|[\s\S]{1,180}/g) ?? [sentence];
+      for (const part of parts) {
+        queueRef.current.push(part);
+        spokenRef.current += part;
+      }
     }
   }, []);
 
