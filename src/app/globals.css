@@ -1,16 +1,145 @@
 @import "tailwindcss";
 
+/* Палітра лендінгу «Santa's Call»: бордо + червоний акцент + cream. */
 @theme {
-  --color-christmas-red: oklch(0.55 0.20 25);
-  --color-christmas-green: oklch(0.42 0.11 155);
-  --color-christmas-gold: oklch(0.83 0.16 82);
-  --color-christmas-dark: oklch(0.22 0.07 262);
-  --color-christmas-frost: oklch(0.95 0.02 236);
+  --color-page: #320712;
+  --color-review: #49131f;
+  --color-accent: #e03131;
+  --color-accent-hover: #ec4343;
+  --color-accent-soft: #f26b65;
+  --color-cream: #f6e5e1;
+  --color-snow: #f6efed;
+  --color-field: #420d19;
+  --color-field-border: #692c38;
 
-  --animate-fade-in: fade-in 0.4s ease-out;
+  --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Nunito", "Manrope", sans-serif;
+
+  --animate-fade-in: fade-in 0.5s ease-out 0.2s both;
+  --animate-fade-in-soft: fade-in-soft 500ms ease 200ms both;
 
   @keyframes fade-in {
     from { opacity: 0; transform: translateY(0.5rem); }
     to { opacity: 1; transform: none; }
   }
+  @keyframes fade-in-soft {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
 }
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--color-page);
+}
+
+body {
+  background-color: var(--color-page);
+  color: var(--color-cream);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background-color: var(--color-accent);
+  color: #fff;
+}
+
+/* Snow cap — біла хвиля зверху. */
+.snow-cap-wrap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.snow-cap-svg {
+  display: block;
+  width: 100%;
+  height: 210px;
+  transform-origin: top center;
+  animation: snow-cap-grow 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes snow-cap-grow {
+  from { transform: scaleY(0.15); opacity: 0.7; }
+  to { transform: scaleY(1); opacity: 1; }
+}
+
+/* Hero line-mask reveal. */
+.hero-line-mask { display: block; overflow: hidden; }
+
+.hero-line-inner {
+  display: block;
+  animation: uncover-line 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hero-line-mask:nth-child(2) .hero-line-inner { animation-delay: 120ms; }
+
+@keyframes uncover-line {
+  from { transform: translateY(105%); }
+  to { transform: translateY(0); }
+}
+
+/* 3D-вирізи: серце й шапка «сідають» на місце. */
+.cutout-settle-heart { animation: settle-heart 900ms cubic-bezier(0.22, 1, 0.36, 1) 300ms both; }
+.cutout-settle-hat { animation: settle-hat 900ms cubic-bezier(0.22, 1, 0.36, 1) 300ms both; }
+
+@keyframes settle-heart {
+  from { transform: rotate(16deg) scale(1.06); opacity: 0; }
+  to { transform: rotate(12deg) scale(1); opacity: 1; }
+}
+
+@keyframes settle-hat {
+  from { transform: rotate(-18deg) scale(1.06); opacity: 0; }
+  to { transform: rotate(-14deg) scale(1); opacity: 1; }
+}
+
+/* Scroll-reveal. */
+.reveal {
+  transform: translateY(40px);
+  opacity: 0;
+  transition: transform 700ms cubic-bezier(0.22, 1, 0.36, 1), opacity 700ms ease;
+}
+
+.reveal.is-visible {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snow-cap-svg,
+  .hero-line-inner,
+  .cutout-settle-heart,
+  .cutout-settle-hat { animation: none; }
+  .reveal { transform: none; opacity: 1; transition: none; }
+}
+
+/* Ticker — великий Nunito-текст, рух прив'язаний до прокрутки. */
+.ticker-band {
+  margin-top: 120px;
+  width: 100%;
+  height: 320px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ticker-track {
+  white-space: nowrap;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: clamp(140px, 22vw, 285px);
+  line-height: 1;
+  letter-spacing: -0.04em;
+  user-select: none;
+  will-change: transform;
+}
+
+.ticker-call { color: var(--color-accent-soft); }
+.ticker-santa { color: #320a14; }
