@@ -63,7 +63,6 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
             childName: input.childName,
             childAge: input.childAge,
             messages: input.messages,
-            max_tokens: 120,
           }),
           signal: controller.signal,
         });

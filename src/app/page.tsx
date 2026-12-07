@@ -46,56 +46,6 @@ function useReveal() {
   return ref;
 }
 
-/** Ticker: великий Nunito-текст, що рухається разом із прокруткою. */
-function Ticker() {
-  const bandRef = useRef<HTMLDivElement | null>(null);
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const band = bandRef.current;
-    const track = trackRef.current;
-    if (!band || !track) return;
-    let ticking = false;
-    const update = () => {
-      const rect = band.getBoundingClientRect();
-      const vh = window.innerHeight || document.documentElement.clientHeight;
-      if (rect.bottom >= 0 && rect.top <= vh) {
-        const progress = (vh - rect.top) / (vh + rect.height);
-        const offset = -160 * Math.max(0, Math.min(1, progress));
-        track.style.transform = 'translateX(' + offset.toFixed(1) + 'px)';
-      }
-      ticking = false;
-    };
-    const onScroll = () => {
-      if (!ticking) {
-        window.requestAnimationFrame(update);
-        ticking = true;
-      }
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    update();
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
-  return (
-    <div ref={bandRef} className="ticker-band" aria-hidden="true">
-      <div ref={trackRef} className="ticker-track">
-        <span className="ticker-call">ДЗВІНОК</span>{' '}
-        <span className="ticker-santa">МАГІЯ</span>{' '}
-        <span className="ticker-call">ДЗВІНОК</span>
-      </div>
-    </div>
-  );
-}
-
-const REVIEWS = [
-  { quote: 'Дякую за чудовий досвід! Мій син досі розповідає друзям про розмову з героєм. Це було неймовірно!', sign: '— Олена, мама' },
-  { quote: 'Це був найкращий Різдво в житті нашої сім\'ї! Дзвінок Санти справді чарівний.', sign: '— Андрій, тато' },
-  { quote: 'Моя донька не вірила, що це ШІ. Вона досі переконана, що це був справжній Санта!', sign: '— Катерина, мама' },
-  { quote: 'Найкращий спосіб зробити Різдво незабутнім. Велике дякую за цю магію!', sign: '— Ірина, мама' },
-  { quote: 'Справжній витвір мистецтва! Діти були в захваті, а я — вражений.', sign: '— Дмитро, тато' },
-  { quote: 'Це був найкращий подарунок цього року. Дякую, що створили таку чарівність!', sign: '— Наталія, мама' },
-];
-
 export default function Home() {
   const [selectedChar, setSelectedChar] = useState<Character>(CHARACTERS[0]);
   const [childName, setChildName] = useState('');
@@ -283,26 +233,26 @@ export default function Home() {
 
       {/* Header */}
       <header className="relative z-10 mx-auto flex h-24 max-w-[1206px] items-center justify-between px-4">
-        <a href="#" className="inline-flex items-center gap-2.5 text-[26px] font-bold tracking-tight text-cream">
-          <Snowflake className="h-7 w-7 text-white" aria-hidden="true" />
+        <a href="#" className="inline-flex items-center gap-2.5 text-[26px] font-bold tracking-tight text-page">
+          <Snowflake className="h-7 w-7 text-accent" aria-hidden="true" />
           <span>КАЗКОВИЙ ДЗВІНОК</span>
         </a>
         <nav className="flex items-center" aria-label="Головна навігація">
           <ul className="hidden items-center gap-8 md:flex">
             <li>
-              <a href="#how" className="text-base hover:text-white transition-colors">
+              <a href="#how" className="text-base text-[#5c2430] hover:text-page transition-colors">
                 Як це працює
               </a>
             </li>
             <li>
-              <a href="#heroes" className="text-base hover:text-white transition-colors">
+              <a href="#heroes" className="text-base text-[#5c2430] hover:text-page transition-colors">
                 Герої
               </a>
             </li>
           </ul>
           <a
             href="#order"
-            className="ml-6 inline-flex h-12 items-center justify-center rounded-full border border-cream px-6 text-base text-cream transition-colors hover:bg-cream hover:text-page"
+            className="ml-6 inline-flex h-12 items-center justify-center rounded-full border border-page/40 px-6 text-base text-page transition-colors hover:bg-page hover:text-cream"
           >
             Замовити
           </a>
@@ -454,27 +404,6 @@ export default function Home() {
                 </button>
               );
             })}
-          </div>
-        </section>
-
-        {/* Ticker */}
-        <Ticker />
-
-        {/* Reviews */}
-        <section className="mx-auto max-w-[1206px] px-4 pt-12">
-          <h2 className="text-center text-[clamp(32px,4.5vw,64px)] font-medium tracking-tight text-cream">
-            <span className="text-accent">Відгуки</span> батьків
-          </h2>
-          <div className="mt-16 grid gap-6 md:grid-cols-3">
-            {REVIEWS.map((review, idx) => (
-              <article
-                key={idx}
-                className="flex min-h-[210px] flex-col justify-between rounded-3xl bg-review p-8 shadow-[0_4px_16px_#4e1522] transition-transform hover:-translate-y-1"
-              >
-                <p className="text-xl leading-relaxed text-cream">«{review.quote}»</p>
-                <p className="mt-7 text-right text-xl text-cream">{review.sign}</p>
-              </article>
-            ))}
           </div>
         </section>
 
