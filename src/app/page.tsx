@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, FormEvent } from 'react';
 import { CHARACTERS, Character } from '../data/characters';
 import { Sparkles, Phone, PhoneCall, ShieldCheck, Gift, Heart, Volume2, Video, Mic, Square, Snowflake } from 'lucide-react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
@@ -57,6 +57,39 @@ export default function Home() {
   const [simState, setSimState] = useState<'ringing' | 'connected' | 'asking'>('ringing');
   const [dialogueLog, setDialogueLog] = useState<{ sender: string; text: string }[]>([]);
   const [simulatedGift, setSimulatedGift] = useState('');
+
+  // Форма зворотного зв'язку / пропозицій
+  const [fbKind, setFbKind] = useState<'feedback' | 'idea'>('feedback');
+  const [fbName, setFbName] = useState('');
+  const [fbContact, setFbContact] = useState('');
+  const [fbMessage, setFbMessage] = useState('');
+  const [fbState, setFbState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+
+  const handleFeedbackSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!fbMessage.trim()) return;
+    setFbState('sending');
+    try {
+      const res = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          kind: fbKind,
+          name: fbName.trim(),
+          contact: fbContact.trim(),
+          message: fbMessage.trim(),
+        }).toString(),
+      });
+      setFbState(res.ok ? 'sent' : 'error');
+      if (res.ok) {
+        setFbName('');
+        setFbContact('');
+        setFbMessage('');
+      }
+    } catch {
+      setFbState('error');
+    }
+  };
 
   const speech = useSpeechRecognition((transcript) => setSimulatedGift(transcript));
   const tts = useSpeechSynthesis();
@@ -786,6 +819,127 @@ export default function Home() {
           </div>
         </section>
       </main>
+
+      {/* Зворотний зв'язок і пропозиції */}
+      <section className="mx-auto max-w-[1206px] px-4 pb-24 pt-4">
+        <h2 className="text-center text-[clamp(28px,5vw,64px)] font-medium tracking-tight text-cream">
+          Маєте <span className="text-accent">відгук</span> чи ідею?
+        </h2>
+        <p className="mx-auto mt-5 max-w-[560px] text-center text-lg text-cream/80">
+          Розкажіть, що сподобалось, а що можна покращити. Або запропонуйте нового героя —
+          ми все читаємо.
+        </p>
+
+        {fbState === 'sent' ? (
+          <div className="mx-auto mt-12 max-w-[560px] rounded-3xl border border-white/15 bg-[#3a0a16] p-8 text-center">
+            <span className="text-4xl" aria-hidden="true">💌</span>
+            <h3 className="mt-4 text-2xl font-bold text-cream">Дякуємо!</h3>
+            <p className="mt-2 text-cream/80">Ваше повідомлення надіслано. Відповімо найближчим часом.</p>
+            <button
+              type="button"
+              onClick={() => setFbState('idle')}
+              className="mt-6 cursor-pointer rounded-full border border-white px-6 py-2.5 text-sm font-bold text-white transition-colors hover:bg-white hover:text-page"
+            >
+              Написати ще
+            </button>
+          </div>
+        ) : (
+          <form
+            onSubmit={handleFeedbackSubmit}
+            className="mx-auto mt-12 grid max-w-[720px] gap-5 rounded-3xl border border-white/10 bg-[#3a0a16] p-6 text-left md:p-10"
+          >
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setFbKind('feedback')}
+                className={
+                  fbKind === 'feedback'
+                    ? 'cursor-pointer rounded-2xl border border-accent bg-accent px-5 py-3 text-base font-bold text-white'
+                    : 'cursor-pointer rounded-2xl border border-field-border bg-field px-5 py-3 text-base text-cream transition-colors hover:border-accent-soft'
+                }
+              >
+                💬 Зворотний звʼязок
+              </button>
+              <button
+                type="button"
+                onClick={() => setFbKind('idea')}
+                className={
+                  fbKind === 'idea'
+                    ? 'cursor-pointer rounded-2xl border border-accent bg-accent px-5 py-3 text-base font-bold text-white'
+                    : 'cursor-pointer rounded-2xl border border-field-border bg-field px-5 py-3 text-base text-cream transition-colors hover:border-accent-soft'
+                }
+              >
+                💡 Пропозиція / ідея
+              </button>
+            </div>
+
+            <div className="grid gap-5 md:grid-cols-2">
+              <div className="flex flex-col">
+                <label htmlFor="fbName" className="mb-2 text-sm text-cream/80">Ваше ім'я (необов'язково)</label>
+                <input
+                  id="fbName"
+                  type="text"
+                  value={fbName}
+                  onChange={(e) => setFbName(e.target.value)}
+                  maxLength={60}
+                  placeholder="Як вас звати?"
+                  className="h-13 w-full rounded-full border border-field-border bg-field px-6 text-base text-white placeholder-[#a76673] outline-none transition-colors focus:border-cream"
+                />
+              </div>
+              <div className="flex flex-col">
+                <label htmlFor="fbContact" className="mb-2 text-sm text-cream/80">Контакт для відповіді</label>
+                <input
+                  id="fbContact"
+                  type="text"
+                  value={fbContact}
+                  onChange={(e) => setFbContact(e.target.value)}
+                  maxLength={120}
+                  placeholder="@telegram або email"
+                  className="h-13 w-full rounded-full border border-field-border bg-field px-6 text-base text-white placeholder-[#a76673] outline-none transition-colors focus:border-cream"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col">
+              <label htmlFor="fbMessage" className="mb-2 text-sm text-cream/80">
+                {fbKind === 'idea' ? 'Ваша ідея' : 'Ваш відгук'}
+              </label>
+              <textarea
+                id="fbMessage"
+                value={fbMessage}
+                onChange={(e) => setFbMessage(e.target.value)}
+                maxLength={2000}
+                rows={5}
+                placeholder={fbKind === 'idea'
+                  ? 'Наприклад: додати героя- єдинорога або мову жестів…'
+                  : 'Наприклад: дитині сподобався дзвінок, але хочеться ще героя…'}
+                className="w-full resize-y rounded-3xl border border-field-border bg-field px-6 py-4 text-base text-white placeholder-[#a76673] outline-none transition-colors focus:border-cream"
+                required
+              />
+            </div>
+
+            {fbState === 'error' && (
+              <p className="text-sm text-accent-soft">
+                Не вдалося надіслати. Спробуйте ще раз або напишіть нам пізніше.
+              </p>
+            )}
+
+            <div className="flex justify-center">
+              <button
+                type="submit"
+                disabled={fbState === 'sending'}
+                className={
+                  fbState === 'sending'
+                    ? 'inline-flex h-13 w-[220px] animate-pulse cursor-pointer items-center justify-center rounded-full bg-white/60 text-base font-bold text-page'
+                    : 'inline-flex h-13 w-[220px] cursor-pointer items-center justify-center rounded-full bg-white text-base font-bold text-page transition-opacity hover:opacity-90'
+                }
+              >
+                {fbState === 'sending' ? 'Надсилаємо…' : 'Надіслати'}
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
 
       {/* Footer */}
       <footer className="mx-auto max-w-[1206px] px-4 pb-10">

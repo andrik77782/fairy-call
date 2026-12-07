@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { createLlmHandler } from './server/llmProxy.js';
+import { handleFeedback } from './server/feedback.js';
 
 const num = (value) => (value === undefined || value === '' ? undefined : Number(value));
 // Той самий строгий парсер, що envBool() у server/llmProxy.js:
@@ -65,6 +66,15 @@ function llmProxyPlugin(mode) {
           return;
         }
         handler(req, res).catch(next);
+      });
+
+      // Форма зворотного зв'язку — той самий обробник, що і Vercel-функція.
+      server.middlewares.use((req, res, next) => {
+        if (!req.url || !req.url.startsWith('/api/feedback')) {
+          next();
+          return;
+        }
+        handleFeedback(req, res).catch(next);
       });
 
       server.config.logger.info(
