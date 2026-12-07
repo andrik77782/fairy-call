@@ -105,6 +105,7 @@ test('проксі сам будує system: герой + імʼя/вік + SAFE
   assert.ok(payload.messages[0].content.includes(SAFETY_RULES));
   assert.equal(payload.messages.at(-1).content, 'Хочу LEGO.');
   assert.equal(payload.model, undefined, 'модель задає лише сервер');
+  assert.deepEqual(payload.chat_template_kwargs, { enable_thinking: false }, 'думання вимкнено за замовчуванням');
 });
 
 test('system-повідомлення від клієнта відхиляється', async (t) => {
@@ -400,4 +401,17 @@ test('некоректний LLM_UPSTREAM_HEADERS не ламає проксі',
   const res = await post(proxy.port, validBody());
   assert.equal(res.status, 200);
   assert.equal(upstream.seen.headers['cf-access-client-id'], undefined);
+});
+
+test('LLM_DISABLE_THINKING=0 прибирає chat_template_kwargs', async (t) => {
+  const upstream = await startMockUpstream();
+  const proxy = await startProxy(upstream.port, { disableThinking: false });
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 200);
+  assert.equal(upstream.seen.body.chat_template_kwargs, undefined);
 });

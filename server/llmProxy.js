@@ -13,6 +13,9 @@ const DEFAULTS = Object.freeze({
   maxTokens: 160,
   maxMessages: 20,
   maxAssistantMessages: 12,
+  // Локальні reasoning-моделі (Qwen) інакше витрачають весь max_tokens на
+  // reasoning_content, і клієнт отримує порожній content. Вимикаємо «думання».
+  disableThinking: true,
   maxMessageChars: 4000,
   maxTotalChars: 8000,
   allowedOrigins: [],
@@ -75,6 +78,7 @@ export function configFromEnv() {
     maxBodyBytes: envInt('MAX_BODY_BYTES'),
     maxTokens: envInt('MAX_TOKENS'),
     maxAssistantMessages: envInt('MAX_ASSISTANT_MESSAGES'),
+    disableThinking: envBool('LLM_DISABLE_THINKING'),
     allowedOrigins: envList('ALLOWED_ORIGINS'),
     upstreamTimeoutMs: envInt('UPSTREAM_TIMEOUT_MS'),
     upstreamHeaders: envValue('LLM_UPSTREAM_HEADERS'),
@@ -162,6 +166,7 @@ function mergeConfig(overrides = {}) {
     ? merged.allowedOrigins.map(normalizeOriginEntry).filter(Boolean)
     : [];
   merged.requireOrigin = !(merged.requireOrigin === false || merged.requireOrigin === '0' || merged.requireOrigin === 'false');
+  merged.disableThinking = !(merged.disableThinking === false || merged.disableThinking === '0' || merged.disableThinking === 'false');
   merged.trustProxy = merged.trustProxy === true || merged.trustProxy === '1' || merged.trustProxy === 'true';
   merged.trustedIpHeader = String(merged.trustedIpHeader ?? '').trim().toLowerCase();
   merged.rateLimitStore = String(merged.rateLimitStore ?? 'memory').trim().toLowerCase();
@@ -376,6 +381,12 @@ function buildPayload(body, config) {
 
   // Модель визначає лише сервер: клієнт не може обрати дорожчу/іншу модель.
   if (config.model) payload.model = config.model;
+
+  // Llama.cpp/Qwen: без цього весь бюджет іде в reasoning_content, а content порожній.
+  // Для провайдерів, що не знають цього поля, вимкніть через LLM_DISABLE_THINKING=0.
+  if (config.disableThinking) {
+    payload.chat_template_kwargs = { enable_thinking: false };
+  }
 
   return payload;
 }
