@@ -156,6 +156,14 @@ npm start
   ставить власний таймаут upstream 55 с (можна зменшити через `UPSTREAM_TIMEOUT_MS`)
   — інакше платформа вбиває функцію раніше, ніж проксі коректно закриє стрім.
 
+### Поточний демо-стенд (quick tunnel)
+- Сайт і проксі: `https://fairy-call.vercel.app` (один домен, CORS не потрібен).
+- Upstream — власна GPU: `cloudflared tunnel --url http://127.0.0.1:10100`,
+  а в Vercel `LLM_UPSTREAM_URL=https://<random>.trycloudflare.com/v1/chat/completions`.
+- Quick tunnel **ефемерний** (новий URL після кожного перезапуску) і **відкритий**
+  для всіх, хто знає адресу. Це режим тесту: після нього — named tunnel +
+  Cloudflare Access і `LLM_UPSTREAM_HEADERS` (див. «Закритий тунель до GPU»).
+
 ## GitHub Pages + окремий проксі
 GitHub Pages — лише статика; `/api/llm` там не існує. Варіант:
 1. Проксі на VPS/Vercel: `https://proxy.example.com/api/llm`.
