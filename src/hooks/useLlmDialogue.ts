@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LLM_BASE_URL } from '../config';
 
+/** Ролі, які має право надсилати клієнт. Системний промпт будує лише сервер. */
 export interface LlmMessage {
-  role: 'system' | 'user' | 'assistant';
+  role: 'user' | 'assistant';
   content: string;
+}
+
+export interface LlmAskInput {
+  /** id героя; його промпт живе на сервері. */
+  characterId: string;
+  childName?: string;
+  childAge?: number | string;
+  messages: LlmMessage[];
 }
 
 /** Обрізати текст до останнього повного речення (розділовий знак . ! ?). Немає — лишити як є. */
@@ -20,7 +29,7 @@ interface UseLlmDialogueReturn {
   loading: boolean;
   reply: string;
   error: string | null;
-  ask: (systemPrompt: string, history: LlmMessage[]) => void;
+  ask: (input: LlmAskInput) => void;
   reset: () => void;
 }
 
@@ -30,7 +39,7 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  const ask = useCallback((systemPrompt: string, history: LlmMessage[]) => {
+  const ask = useCallback((input: LlmAskInput) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -50,7 +59,10 @@ export function useLlmDialogue(): UseLlmDialogueReturn {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            messages: [{ role: 'system', content: systemPrompt }, ...history],
+            characterId: input.characterId,
+            childName: input.childName,
+            childAge: input.childAge,
+            messages: input.messages,
             temperature: 0.8,
             max_tokens: 120,
           }),

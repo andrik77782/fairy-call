@@ -1,9 +1,10 @@
-# SERVER_DEPLOY: ключ тільки на сервері
+# SERVER_DEPLOY: ключ і промпти тільки на сервері
 
 ## Головне правило
-**У публічному клієнті немає API-ключа.** Ключ живе тільки на серверному проксі
-(`server/llmProxy.js` → Vite dev-middleware, `server/index.js` або Vercel Function).
-У браузер потрапляє лише `VITE_LLM_BASE_URL` (за замовчуванням `/api/llm`).
+**У публічному клієнті немає API-ключа і немає системних промптів.** Ключ і промпти
+героїв живуть тільки на серверному проксі (`server/llmProxy.js` → Vite dev-middleware,
+`server/index.js` або Vercel Function). У браузер потрапляє лише `VITE_LLM_BASE_URL`
+(за замовчуванням `/api/llm`).
 
 Заборонено:
 - `VITE_LLM_API_KEY` або будь-який `VITE_*` з ключем;
@@ -11,25 +12,80 @@
 - прямі запити браузера до `api.z.ai` / іншого платного API з ключем.
 
 `npm run build` після `vite build` запускає `scripts/check-dist-secrets.mjs`:
-якщо в `dist/` знайдено `sk-...`, Bearer-токен, `LLM_API_KEY`, `VITE_LLM_API_KEY`
-або `api.z.ai`, збірка падає.
+якщо в `dist/` знайдено `sk-...`, Bearer-токен, `Authorization`, `LLM_API_KEY`,
+`api.z.ai` або будь-який `VITE_*KEY/TOKEN/SECRET`, збірка падає.
 
 ## Архітектура
 
 ```
-Браузер ──POST /api/llm/v1/chat/completions──► проксі (ключ + SAFETY_RULES + ліміти)
+Браузер ──POST /api/llm/v1/chat/completions──► проксі (ключ + промпт + SAFETY_RULES + ліміти)
                                                    │
                                                    ├─► llama-server 127.0.0.1:10100 (режим A/B)
                                                    └─► зовнішній OpenAI-сумісний API (режим C)
 ```
 
-Проксі:
-- додає `Authorization: Bearer $LLM_API_KEY` (лише якщо ключ задано);
-- додає канонічні `SAFETY_RULES` до system-повідомлення (клієнт їх не контролює);
+## Контракт запиту (v2)
+Клієнт **не надсилає system-повідомлень** — лише id героя, дані дитини й репліки:
+
+```json
+{
+  "characterId": "santa",
+  "childName": "Софійка",
+  "childAge": 6,
+  "messages": [
+    { "role": "assistant", "content": "Привіт, Софійко!" },
+    { "role": "user", "content": "Хочу LEGO." }
+  ]
+}
+```
+
+Сервер:
+- бере промпт героя з `server/characters.js` (клієнт його не бачить і не може змінити);
+- додає ім'я (лише перше слово, до 40 символів, без пунктуації/керівних символів)
+  і вік (2–14; інакше ігнорується);
+- дописує канонічні `SAFETY_RULES` (єдине джерело — `server/safetyRules.js`);
+- відхиляє `role: "system"`, невідомий `characterId` і порожній діалог (HTTP 400);
+- не приймає `model` від клієнта.
+
+Інші ліміти проксі:
+- `Authorization: Bearer $LLM_API_KEY` додається лише на сервері;
 - примусово `stream: true`, `max_tokens` ≤ `MAX_TOKENS` (160), temperature 0..1.2;
-- лімітує: 20 запитів / 10 хв на IP, 4 одночасні, тіло ≤ 32 КБ, ≤ 20 повідомлень;
-- не логує тексти діалогу чи ключ;
-- скасовує upstream, якщо клієнт відключився; таймаут 90 с.
+- 20 запитів / 10 хв на IP, 4 одночасні, тіло ≤ 32 КБ, ≤ 20 повідомлень;
+- не логує тексти діалогу чи ключ; скасовує upstream, якщо клієнт відключився;
+  таймаут 90 с;
+- приймає не більше `MAX_ASSISTANT_MESSAGES` (12) реплік героя в історії.
+
+**Чесно про межі:** історію реплік героя (assistant) передає клієнт, бо проксі
+stateless. Підмінити system-промпт чи `SAFETY_RULES` нею неможливо, але в межах
+власної сесії через DevTools можна вставити фальшиві репліки героя. Це впливає лише
+на відповідь для того самого відправника (ліміт запитів і коротка історія обмежують
+зловживання) і не змінює правила для інших.
+
+
+## Хто може викликати проксі
+- **Origin обов'язковий.** Браузер надсилає його на кожен POST; запит без `Origin`
+  (curl, скрипт) отримує 403. Це зупиняє найпростіший обхід, але не є криптографічним
+  захистом: скрипт може підробити `Origin`. Реальний захист — ліміти й ліміт витрат.
+  Для CLI-тестів увімкніть `REQUIRE_ORIGIN=0`.
+- **CORS** — same-origin завжди дозволений; cross-origin лише зі списку
+  `ALLOWED_ORIGINS`. `ALLOWED_ORIGINS=*` — тільки для розробки.
+- **IP для rate limit** — за замовчуванням адреса сокета, тому підмінити
+  `X-Forwarded-For` не вийде. За Cloudflare задайте `TRUSTED_IP_HEADER=cf-connecting-ip`,
+  за власним reverse proxy — `TRUST_PROXY=1`. На Vercel `TRUST_PROXY` вмикається
+  автоматично.
+  ⚠️ **На Vercel не задавайте `TRUST_PROXY=0`**: платформа сама додає
+  `X-Forwarded-For`, і інакше всі користувачі матимуть один internal-IP та спільний ліміт.
+- **Same-origin** перевіряє ще й схему (`http`/`https`). `X-Forwarded-Host` і
+  `X-Forwarded-Proto` довіряються лише за `TRUST_PROXY`/`TRUSTED_IP_HEADER`; інакше
+  береться `Host` запиту.
+
+## Спільний ліміт і гроші
+- Ліміт у пам'яті діє на один процес. На Vercel кожен інстанс має свій лічильник.
+- Для спільного ліміту: `RATE_LIMIT_STORE=upstash`, `UPSTASH_REDIS_REST_URL`,
+  `UPSTASH_REDIS_REST_TOKEN` (атомарний INCR+PEXPIRE через Lua). Якщо Upstash
+  недоступний — проксі тимчасово повертається до ліміту в пам'яті й пише один warning.
+- **Головний запобіжник проти витрат — ліміт бюджету в кабінеті провайдера**
+  (z.ai/OpenAI тощо). Проксі-ліміт лише зменшує шанси; він не замінює білінг-ліміт.
 
 ## Режим A — локальна розробка
 ```
@@ -47,7 +103,8 @@ npm run build
 LLM_UPSTREAM_URL=http://127.0.0.1:10100/v1/chat/completions npm start
 # http://127.0.0.1:8787
 ```
-Для публічного доступу — reverse proxy (Caddy/Nginx) з HTTPS перед `127.0.0.1:8787`.
+Для публічного доступу — reverse proxy (Caddy/Nginx) з HTTPS перед `127.0.0.1:8787`
+і `TRUST_PROXY=1` (або `TRUSTED_IP_HEADER` відповідно до проксі).
 Якщо llama-server на іншій машині — тунель (cloudflared) як upstream; ключ усе одно
 лишається на нашому проксі. Дані дітей не йдуть у сторонній API.
 
@@ -75,37 +132,42 @@ npm start
   `/api/llm/:path*` на `/api/llm`.
 - У Project Settings → Environment Variables додати **без префікса VITE_**:
   `LLM_UPSTREAM_URL`, `LLM_API_KEY`, `LLM_MODEL`, за потреби `RATE_LIMIT_MAX`,
-  `MAX_CONCURRENT`, `ALLOWED_ORIGINS`.
+  `MAX_CONCURRENT`, `ALLOWED_ORIGINS`, `RATE_LIMIT_STORE`, `UPSTASH_REDIS_REST_URL`,
+  `UPSTASH_REDIS_REST_TOKEN`. **Не додавайте `TRUST_PROXY=0`** — Vercel потребує
+  авто-довіри до `X-Forwarded-For`.
 - Функція стрімить SSE; `maxDuration` 60 с у `vercel.json`. Тому `api/llm.js`
   ставить власний таймаут upstream 55 с (можна зменшити через `UPSTREAM_TIMEOUT_MS`)
   — інакше платформа вбиває функцію раніше, ніж проксі коректно закриє стрім.
-- In-memory rate limit у serverless діє на інстанс, не глобально; для суворого ліміту
-  потрібен Redis/Upstash. Для демо достатньо.
-
-## Відкритий CORS — лише для розробки
-`ALLOWED_ORIGINS=*` дозволяє будь-який сайт викликати ваш проксі (і палити ваші
-ліміти/ключ). У публічному проді задавайте конкретні джерела через кому,
-наприклад `ALLOWED_ORIGINS=https://andrik77782.github.io`.
 
 ## GitHub Pages + окремий проксі
-GitHub Pages — лише статика. Варіант:
+GitHub Pages — лише статика; `/api/llm` там не існує. Варіант:
 1. Проксі на VPS/Vercel: `https://proxy.example.com/api/llm`.
-2. У GitHub Actions: `VITE_LLM_BASE_URL=https://proxy.example.com/api/llm` (це публічний URL, не ключ).
+2. При збірці: `VITE_LLM_BASE_URL=https://proxy.example.com/api/llm npm run build:pages`
+   (це публічний URL, не ключ). Без абсолютного URL `build:pages` падає
+   (`scripts/check-pages-config.mjs`), щоб не задеплоїти гарантовано неробочу сторінку;
+   для локального перегляду — `ALLOW_RELATIVE_LLM=1 npm run build:pages`.
 3. На проксі: `ALLOWED_ORIGINS=https://andrik77782.github.io`.
-Ключ і `SAFETY_RULES` лишаються на проксі.
 
 **Важливо:** для проєктної сторінки `https://andrik77782.github.io/fairy-call/`
-збирайте `npm run build:pages` (Vite base=`/fairy-call/`). Стара збірка `gh-pages`
-посилалася на `/assets/...` від кореня й отримувала 404 — її треба перезібрати.
+збирайте `npm run build:pages` (Vite base=`/fairy-call/`, `public/privacy.html`
+копіюється в `dist/`). Стара збірка `gh-pages` посилалася на `/assets/...` від кореня
+й отримувала 404 — її треба перезібрати.
+
+## Конфіденційність
+- Сторінка політики: `public/privacy.html` → `/privacy.html` (копіюється у `dist/`).
+- Форма містить згоду батьків і посилання на політику.
+- Звіт формується лише в браузері; тексти діалогів не логуються і не зберігаються.
+- Перед публічним запуском додайте в політику юридичну назву та контакт.
 
 ## Аудит витоку ключа (06.12.2026)
 Перевірено:
-- `dist/` — ключів немає;
-- гілка `gh-pages` (`assets/index-*.js`) — ключів немає (лише рядок `Bearer` у коді,
-  значення ключа не вбудоване);
-- історія git — єдине згадування `sk-` це placeholder `.env.example`
-  (`sk-your-key-here`), справжніх ключів немає;
-- `opencode.json` прибрано з git-індексу (локальний конфіг, не для публічного репо).
+- `dist/` і живий `gh-pages` — ключів немає (у старому бандлі був лише рядок
+  `Authorization: Bearer ${key}`, значення ключа не вбудоване);
+- історія git — єдине згадування `sk-` це placeholder `.env.example`, справжніх
+  ключів немає;
+- `opencode.json` прибрано з git-індексу (локальний конфіг). В історії git він
+  лишився з локальними шляхами/іменем користувача Windows, але без секретів;
+  переписувати історію заради цього не стали.
 
 Надалі: `npm run build` блокує витік; ключ додавайте лише в серверні env.
 

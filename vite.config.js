@@ -2,9 +2,16 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { createLlmHandler } from './server/llmProxy.js';
 
+const num = (value) => (value === undefined || value === '' ? undefined : Number(value));
+const bool = (value) =>
+  value === undefined || value === ''
+    ? undefined
+    : !['0', 'false', 'no', 'off'].includes(String(value).toLowerCase());
+
 /**
- * У dev-режимі /api/llm обробляє ТОЙ САМИЙ проксі, що і в проді:
- * ключ, SAFETY_RULES і ліміти перевіряються однаково.
+ * У dev-режимі /api/llm обробляє ТОЙ САМИЙ проксі, що і в проді.
+ * Передаємо всі серверні змінні явно: loadEnv читає .env-файли, а не process.env,
+ * тому без цього dev поводився б інакше за прод (IP, Upstash, REQUIRE_ORIGIN).
  */
 function llmProxyPlugin(mode) {
   return {
@@ -16,15 +23,22 @@ function llmProxyPlugin(mode) {
         upstreamUrl: env.LLM_UPSTREAM_URL,
         apiKey: env.LLM_API_KEY,
         model: env.LLM_MODEL,
-        rateLimitMax: env.RATE_LIMIT_MAX ? Number(env.RATE_LIMIT_MAX) : undefined,
-        rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS ? Number(env.RATE_LIMIT_WINDOW_MS) : undefined,
-        maxConcurrent: env.MAX_CONCURRENT ? Number(env.MAX_CONCURRENT) : undefined,
-        maxBodyBytes: env.MAX_BODY_BYTES ? Number(env.MAX_BODY_BYTES) : undefined,
-        maxTokens: env.MAX_TOKENS ? Number(env.MAX_TOKENS) : undefined,
+        rateLimitMax: num(env.RATE_LIMIT_MAX),
+        rateLimitWindowMs: num(env.RATE_LIMIT_WINDOW_MS),
+        maxConcurrent: num(env.MAX_CONCURRENT),
+        maxBodyBytes: num(env.MAX_BODY_BYTES),
+        maxTokens: num(env.MAX_TOKENS),
+        maxAssistantMessages: num(env.MAX_ASSISTANT_MESSAGES),
         allowedOrigins: env.ALLOWED_ORIGINS
           ? env.ALLOWED_ORIGINS.split(',').map((item) => item.trim()).filter(Boolean)
           : undefined,
-        upstreamTimeoutMs: env.UPSTREAM_TIMEOUT_MS ? Number(env.UPSTREAM_TIMEOUT_MS) : undefined,
+        upstreamTimeoutMs: num(env.UPSTREAM_TIMEOUT_MS),
+        requireOrigin: bool(env.REQUIRE_ORIGIN),
+        trustedIpHeader: env.TRUSTED_IP_HEADER || undefined,
+        trustProxy: bool(env.TRUST_PROXY),
+        rateLimitStore: env.RATE_LIMIT_STORE || undefined,
+        upstashUrl: env.UPSTASH_REDIS_REST_URL || undefined,
+        upstashToken: env.UPSTASH_REDIS_REST_TOKEN || undefined,
       });
 
       server.middlewares.use((req, res, next) => {
@@ -35,7 +49,10 @@ function llmProxyPlugin(mode) {
         handler(req, res).catch(next);
       });
 
-      server.config.logger.info('[fairy-call] LLM-проксі: /api/llm → ' + (env.LLM_UPSTREAM_URL || 'http://127.0.0.1:10100/v1/chat/completions'));
+      server.config.logger.info(
+        '[fairy-call] LLM-проксі: /api/llm → ' +
+          (env.LLM_UPSTREAM_URL || 'http://127.0.0.1:10100/v1/chat/completions')
+      );
     },
   };
 }

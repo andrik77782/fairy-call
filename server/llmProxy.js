@@ -1,4 +1,4 @@
-import { SAFETY_RULES } from './safetyRules.js';
+import { buildSystemPrompt } from './characters.js';
 
 const DEFAULTS = Object.freeze({
   upstreamUrl: 'http://127.0.0.1:10100/v1/chat/completions',
@@ -10,14 +10,25 @@ const DEFAULTS = Object.freeze({
   maxBodyBytes: 32 * 1024,
   maxTokens: 160,
   maxMessages: 20,
+  maxAssistantMessages: 12,
   maxMessageChars: 4000,
   maxTotalChars: 8000,
   allowedOrigins: [],
   upstreamTimeoutMs: 90 * 1000,
+  // Вимагати заголовок Origin на POST (браузери його надсилають завжди).
+  requireOrigin: true,
+  // Довіряти лише цьому заголовку з IP (наприклад cf-connecting-ip за Cloudflare).
+  trustedIpHeader: '',
+  // Довіряти X-Forwarded-For / X-Real-IP (увімкнено авто на Vercel).
+  trustProxy: false,
+  // memory | upstash
+  rateLimitStore: 'memory',
+  upstashUrl: '',
+  upstashToken: '',
 });
 
 const API_PREFIX = '/api/llm';
-const ROLES = new Set(['system', 'user', 'assistant']);
+const CLIENT_ROLES = new Set(['user', 'assistant']);
 
 class HttpError extends Error {
   constructor(statusCode, message) {
@@ -37,6 +48,12 @@ function envInt(name) {
   return Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
+function envBool(name) {
+  const value = envValue(name);
+  if (value === undefined) return undefined;
+  return ['1', 'true', 'yes', 'on'].includes(value.toLowerCase());
+}
+
 function envList(name) {
   const value = envValue(name);
   if (!value) return undefined;
@@ -45,6 +62,7 @@ function envList(name) {
 
 /** Налаштування проксі зі змінних середовища (без VITE_-префікса). */
 export function configFromEnv() {
+  const onVercel = Boolean(process.env.VERCEL);
   return {
     upstreamUrl: envValue('LLM_UPSTREAM_URL'),
     apiKey: envValue('LLM_API_KEY'),
@@ -56,7 +74,25 @@ export function configFromEnv() {
     maxTokens: envInt('MAX_TOKENS'),
     allowedOrigins: envList('ALLOWED_ORIGINS'),
     upstreamTimeoutMs: envInt('UPSTREAM_TIMEOUT_MS'),
+    requireOrigin: envBool('REQUIRE_ORIGIN'),
+    trustedIpHeader: envValue('TRUSTED_IP_HEADER'),
+    // На Vercel платформа сама ставить X-Forwarded-For, тому довіряємо їй.
+    trustProxy: envBool('TRUST_PROXY') ?? (onVercel ? true : undefined),
+    rateLimitStore: envValue('RATE_LIMIT_STORE'),
+    upstashUrl: envValue('UPSTASH_REDIS_REST_URL'),
+    upstashToken: envValue('UPSTASH_REDIS_REST_TOKEN'),
   };
+}
+
+function normalizeOriginEntry(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  if (text === '*') return '*';
+  try {
+    return new URL(text).origin;
+  } catch {
+    return '';
+  }
 }
 
 function mergeConfig(overrides = {}) {
@@ -67,8 +103,16 @@ function mergeConfig(overrides = {}) {
   merged.upstreamUrl = String(merged.upstreamUrl);
   merged.apiKey = String(merged.apiKey ?? '');
   merged.model = String(merged.model ?? '');
-  merged.allowedOrigins = Array.isArray(merged.allowedOrigins) ? merged.allowedOrigins : [];
-  for (const key of ['rateLimitMax', 'rateLimitWindowMs', 'maxConcurrent', 'maxBodyBytes', 'maxTokens', 'upstreamTimeoutMs']) {
+  merged.allowedOrigins = Array.isArray(merged.allowedOrigins)
+    ? merged.allowedOrigins.map(normalizeOriginEntry).filter(Boolean)
+    : [];
+  merged.requireOrigin = !(merged.requireOrigin === false || merged.requireOrigin === '0' || merged.requireOrigin === 'false');
+  merged.trustProxy = merged.trustProxy === true || merged.trustProxy === '1' || merged.trustProxy === 'true';
+  merged.trustedIpHeader = String(merged.trustedIpHeader ?? '').trim().toLowerCase();
+  merged.rateLimitStore = String(merged.rateLimitStore ?? 'memory').trim().toLowerCase();
+  merged.upstashUrl = String(merged.upstashUrl ?? '').trim();
+  merged.upstashToken = String(merged.upstashToken ?? '').trim();
+  for (const key of ['rateLimitMax', 'rateLimitWindowMs', 'maxConcurrent', 'maxBodyBytes', 'maxTokens', 'maxAssistantMessages', 'upstreamTimeoutMs']) {
     const value = Number(merged[key]);
     merged[key] = Number.isFinite(value) && value > 0 ? value : DEFAULTS[key];
   }
@@ -86,14 +130,43 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
   res.end(body);
 }
 
-function getClientIp(req) {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
+function firstHeaderValue(value) {
+  if (Array.isArray(value)) value = value[0];
+  if (typeof value !== 'string') return '';
+  return value.split(',')[0].trim();
+}
+
+function normalizeIp(value) {
+  let ip = String(value ?? '').trim();
+  if (!ip || ip.length > 64) return '';
+  if (ip.startsWith('::ffff:')) ip = ip.slice('::ffff:'.length);
+  if (ip.startsWith('[') && ip.includes(']')) {
+    ip = ip.slice(1, ip.indexOf(']'));
+  } else if (/^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(ip)) {
+    // IPv4 з портом (деякі проксі так віддають).
+    ip = ip.slice(0, ip.lastIndexOf(':'));
   }
-  const realIp = req.headers['x-real-ip'];
-  if (typeof realIp === 'string' && realIp.trim()) return realIp.trim();
-  return req.socket?.remoteAddress || 'unknown';
+  return ip;
+}
+
+/**
+ * IP клієнта для rate limit.
+ * За замовчуванням — лише сокет: підробити X-Forwarded-For неможливо.
+ * Довіряємо заголовку тільки якщо це явно налаштовано (CF-Connecting-IP
+ * або TRUST_PROXY на Vercel/власному reverse proxy).
+ */
+function getClientIp(config, req) {
+  if (config.trustedIpHeader) {
+    const value = normalizeIp(firstHeaderValue(req.headers[config.trustedIpHeader]));
+    if (value) return value;
+  }
+  if (config.trustProxy) {
+    const forwarded = normalizeIp(firstHeaderValue(req.headers['x-forwarded-for']));
+    if (forwarded) return forwarded;
+    const realIp = normalizeIp(firstHeaderValue(req.headers['x-real-ip']));
+    if (realIp) return realIp;
+  }
+  return normalizeIp(req.socket?.remoteAddress) || 'unknown';
 }
 
 function parseOrigin(value) {
@@ -105,10 +178,20 @@ function parseOrigin(value) {
   }
 }
 
-function isSameOrigin(req, originUrl) {
+function isSameOrigin(req, originUrl, config) {
   if (!originUrl) return false;
-  const host = req.headers['x-forwarded-host'] || req.headers.host;
-  return typeof host === 'string' && originUrl.host === host;
+  const trustForwarded = config.trustProxy || Boolean(config.trustedIpHeader);
+  const host = trustForwarded
+    ? req.headers['x-forwarded-host'] || req.headers.host
+    : req.headers.host;
+  if (typeof host !== 'string' || originUrl.host !== host) return false;
+
+  // Схема: за довіреним проксі беремо X-Forwarded-Proto, інакше — сокет.
+  const forwardedProto = trustForwarded ? firstHeaderValue(req.headers['x-forwarded-proto']) : '';
+  const protocol = forwardedProto
+    ? (forwardedProto === 'https' ? 'https:' : 'http:')
+    : (req.socket && req.socket.encrypted ? 'https:' : 'http:');
+  return originUrl.protocol === protocol;
 }
 
 function resolveCorsOrigin(config, originUrl) {
@@ -173,10 +256,16 @@ function clampNumber(value, min, max, fallback) {
   return Math.min(max, Math.max(min, number));
 }
 
+/**
+ * Новий контракт запиту:
+ *   { characterId, childName?, childAge?, messages: [{ role: 'user'|'assistant', content }] }
+ * Системний промпт будує сервер; role: 'system' від клієнта заборонена.
+ */
 function buildPayload(body, config) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new HttpError(400, 'Некоректний запит.');
   }
+
   const rawMessages = body.messages;
   if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
     throw new HttpError(400, 'Потрібен непорожній список messages.');
@@ -185,30 +274,44 @@ function buildPayload(body, config) {
     throw new HttpError(400, 'Забагато повідомлень у розмові.');
   }
 
-  const messages = [];
+  const systemContent = buildSystemPrompt({
+    characterId: body.characterId,
+    childName: body.childName,
+    childAge: body.childAge,
+  });
+  if (!systemContent) {
+    throw new HttpError(400, 'Невідомий герой.');
+  }
+
+  const dialogue = [];
   let totalChars = 0;
+  let assistantCount = 0;
+  let hasUserMessage = false;
   for (const raw of rawMessages) {
     if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Некоректне повідомлення.');
-    if (!ROLES.has(raw.role)) throw new HttpError(400, 'Некоректна роль повідомлення.');
+    if (raw.role === 'system') {
+      throw new HttpError(400, 'Системний промпт задає лише сервер.');
+    }
+    if (!CLIENT_ROLES.has(raw.role)) throw new HttpError(400, 'Некоректна роль повідомлення.');
     if (typeof raw.content !== 'string') throw new HttpError(400, 'Текст повідомлення має бути рядком.');
     const content = raw.content.trim();
     if (!content) continue;
     if (content.length > config.maxMessageChars) throw new HttpError(400, 'Повідомлення задовге.');
     totalChars += content.length;
     if (totalChars > config.maxTotalChars) throw new HttpError(400, 'Розмова задовга.');
-    messages.push({ role: raw.role, content });
+    if (raw.role === 'user') hasUserMessage = true;
+    if (raw.role === 'assistant') {
+      assistantCount += 1;
+      if (assistantCount > config.maxAssistantMessages) {
+        throw new HttpError(400, 'Забагато реплік героя в історії.');
+      }
+    }
+    dialogue.push({ role: raw.role, content });
   }
 
-  if (!messages.some((message) => message.role !== 'system')) {
-    throw new HttpError(400, 'Потрібне хоча б одне повідомлення дитини.');
+  if (!hasUserMessage) {
+    throw new HttpError(400, 'Потрібна хоча б одна репліка дитини.');
   }
-
-  const systemText = messages
-    .filter((message) => message.role === 'system')
-    .map((message) => message.content)
-    .join('\n\n');
-  const dialogue = messages.filter((message) => message.role !== 'system');
-  const systemContent = [systemText, SAFETY_RULES].filter(Boolean).join('\n\n');
 
   const payload = {
     messages: [{ role: 'system', content: systemContent }, ...dialogue],
@@ -223,16 +326,10 @@ function buildPayload(body, config) {
   return payload;
 }
 
-/**
- * Створити HTTP-обробник LLM-проксі.
- * Сумісний і з Node http, і з Vite middleware, і з Vercel Functions.
- */
-export function createLlmHandler(overrides = {}) {
-  const config = mergeConfig(overrides);
+/** Ліміт у пам'яті процесу (працює локально й на одному інстансі). */
+function createMemoryLimiter(config) {
   const buckets = new Map();
-  let active = 0;
-
-  function checkRateLimit(ip) {
+  return function check(ip) {
     const now = Date.now();
     if (buckets.size > 5000) {
       for (const [key, bucket] of buckets) {
@@ -249,6 +346,78 @@ export function createLlmHandler(overrides = {}) {
     }
     bucket.count += 1;
     return { ok: true };
+  };
+}
+
+/**
+ * Спільний ліміт для кількох інстансів (Vercel) через Upstash REST.
+ * Схема: INCR + PEXPIRE у Lua, щоб вікно встановлювалося атомарно.
+ */
+function createUpstashLimiter(config) {
+  const url = config.upstashUrl.replace(/\/+$/, '');
+  const script =
+    "local c = redis.call('INCR', KEYS[1]) " +
+    "if c == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end " +
+    'return c';
+
+  return async function check(ip) {
+    const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+      ? AbortSignal.timeout(2500)
+      : undefined;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + config.upstashToken,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(['EVAL', script, '1', 'fairy:rl:' + ip, String(config.rateLimitWindowMs)]),
+      signal,
+    });
+    if (!response.ok) throw new Error('upstash HTTP ' + response.status);
+    const data = await response.json();
+    const count = Number(data && data.result);
+    if (!Number.isFinite(count)) throw new Error('upstash: некоректна відповідь');
+    if (count > config.rateLimitMax) {
+      return { ok: false, retryAfter: Math.max(1, Math.ceil(config.rateLimitWindowMs / 1000)) };
+    }
+    return { ok: true };
+  };
+}
+
+/**
+ * Створити HTTP-обробник LLM-проксі.
+ * Сумісний і з Node http, і з Vite middleware, і з Vercel Functions.
+ */
+export function createLlmHandler(overrides = {}) {
+  const config = mergeConfig(overrides);
+  const memoryLimiter = createMemoryLimiter(config);
+  const wantsSharedLimiter = config.rateLimitStore === 'upstash';
+  const sharedLimiterConfigured = wantsSharedLimiter && config.upstashUrl && config.upstashToken;
+  if (wantsSharedLimiter && !sharedLimiterConfigured) {
+    // Голосна помилка на старті: інакше на serverless ліміту фактично немає.
+    console.error(
+      '[llm] RATE_LIMIT_STORE=upstash, але UPSTASH_REDIS_REST_URL/UPSTASH_REDIS_REST_TOKEN не задані — ' +
+        'ліміт діє лише в памʼяті інстанса!'
+    );
+  }
+  const sharedLimiter = sharedLimiterConfigured ? createUpstashLimiter(config) : null;
+  let lastSharedWarningAt = 0;
+  let active = 0;
+
+  async function checkRateLimit(ip) {
+    if (sharedLimiter) {
+      try {
+        return await sharedLimiter(ip);
+      } catch (error) {
+        // Fail-open з памʼяттю, але не мовчки: warning не частіше ніж раз на 30 с.
+        const now = Date.now();
+        if (now - lastSharedWarningAt > 30_000) {
+          lastSharedWarningAt = now;
+          console.error('[llm] спільний rate limit недоступний, тимчасово памʼять:', error?.message || error);
+        }
+      }
+    }
+    return memoryLimiter(ip);
   }
 
   return async function handleLlm(req, res) {
@@ -257,7 +426,7 @@ export function createLlmHandler(overrides = {}) {
     const originUrl = parseOrigin(req.headers.origin);
     const corsOrigin = resolveCorsOrigin(config, originUrl);
     const crossOriginAllowed = Boolean(corsOrigin);
-    const sameOrigin = isSameOrigin(req, originUrl);
+    const sameOrigin = isSameOrigin(req, originUrl, config);
 
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (crossOriginAllowed && corsOrigin !== '*') res.setHeader('Vary', 'Origin');
@@ -282,14 +451,21 @@ export function createLlmHandler(overrides = {}) {
       return;
     }
 
-    // Браузерний запит з чужого сайту без явного дозволу — відмова.
-    if (originUrl && !sameOrigin && !crossOriginAllowed) {
+    // Браузер завжди надсилає Origin на POST. Без нього — це скрипт/curl.
+    // Це не криптографічний захист, але відсікає найпростіший обхід.
+    if (!originUrl) {
+      if (config.requireOrigin) {
+        sendJson(res, 403, { error: 'Потрібен заголовок Origin.' });
+        return;
+      }
+    } else if (!sameOrigin && !crossOriginAllowed) {
+      // Браузерний запит з чужого сайту без явного дозволу — відмова.
       sendJson(res, 403, { error: 'Джерело не дозволене.' });
       return;
     }
     if (crossOriginAllowed) res.setHeader('Access-Control-Allow-Origin', corsOrigin);
 
-    const rate = checkRateLimit(getClientIp(req));
+    const rate = await checkRateLimit(getClientIp(config, req));
     if (!rate.ok) {
       sendJson(res, 429, { error: 'Забагато запитів. Спробуйте трохи пізніше.' }, { 'Retry-After': String(rate.retryAfter) });
       return;
@@ -327,7 +503,7 @@ export function createLlmHandler(overrides = {}) {
         Accept: 'text/event-stream',
         'User-Agent': 'fairy-call-llm-proxy/1.0',
       };
-      if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
+      if (config.apiKey) headers.Authorization = 'Bearer ' + config.apiKey;
 
       let upstream;
       try {
@@ -351,7 +527,7 @@ export function createLlmHandler(overrides = {}) {
       if (!upstream.ok) {
         // Тіло помилки upstream може містити промпт дитини — у логи не пишемо.
         if (upstream.body) await upstream.body.cancel().catch(() => {});
-        console.error(`[llm] upstream HTTP ${upstream.status}`);
+        console.error('[llm] upstream HTTP ' + upstream.status);
         sendJson(res, 502, { error: 'LLM тимчасово недоступна.' });
         return;
       }
@@ -402,7 +578,7 @@ export function createLlmHandler(overrides = {}) {
       res.off('close', onClose);
       active -= 1;
       const status = clientGone ? 'aborted' : res.statusCode;
-      console.log(`[llm] ${req.method} ${path} -> ${status} ${Date.now() - started}ms`);
+      console.log('[llm] ' + req.method + ' ' + path + ' -> ' + status + ' ' + (Date.now() - started) + 'ms');
     }
   };
 }

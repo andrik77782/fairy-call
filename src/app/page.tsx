@@ -7,6 +7,18 @@ import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
 import { useLlmDialogue, LlmMessage } from '../hooks/useLlmDialogue';
 
+/**
+ * Ім'я дитини потрапляє в greeting героя (і далі — в історію як assistant).
+ * Тому на клієнті робимо те саме, що сервер: перше слово, без пунктуації.
+ */
+function safeChildName(value: string): string {
+  const firstWord = value
+    .replace(/[^\p{L}\p{M}'’\- ]/gu, ' ')
+    .trim()
+    .split(/\s+/)[0];
+  return (firstWord ?? '').slice(0, 40);
+}
+
 export default function Home() {
   const [selectedChar, setSelectedChar] = useState<Character>(CHARACTERS[0]);
   const [childName, setChildName] = useState('');
@@ -157,7 +169,7 @@ export default function Home() {
     timersRef.current.push(setTimeout(() => {
       setSimState('connected');
       setDialogueLog([
-        { sender: selectedChar.name, text: selectedChar.greeting.replaceAll('{name}', childName.trim()) }
+        { sender: selectedChar.name, text: selectedChar.greeting.replaceAll('{name}', safeChildName(childName) || 'друже') }
       ]);
     }, 3000));
 
@@ -268,6 +280,7 @@ export default function Home() {
                       placeholder="Наприклад: Софійка або Максимко"
                       value={childName}
                       onChange={(e) => setChildName(e.target.value)}
+                      maxLength={40}
                       className="w-full bg-blue-900/40 border border-blue-700/50 rounded-xl px-4 py-3 text-white placeholder-gray-400 focus:outline-none focus:border-christmas-gold transition"
                       required
                     />
@@ -319,7 +332,7 @@ export default function Home() {
                   <div className="flex flex-col justify-end">
                     <div className="p-3 bg-blue-900/30 rounded-xl border border-blue-800/40 text-xs text-gray-300 flex items-center gap-2">
                       <Gift className="w-5 h-5 text-christmas-gold shrink-0" />
-                      <span>Поки що звіт показується лише на екрані — надсилання з'явиться пізніше.</span>
+                      <span>Звіт формується лише на цьому екрані: ми його не надсилаємо і не зберігаємо.</span>
                     </div>
                   </div>
                 </div>
@@ -335,8 +348,18 @@ export default function Home() {
                     Згоден(-на), що: розпізнавання мови дитини виконує Chrome і передає
                     аудіо на сервери Google; ім’я, вік і текст бажання дитини надсилаються
                     на LLM-сервер (наш тунель або зовнішній API), щоб герой відповів, і ми
-                    не зберігаємо їх у себе (зовнішній провайдер обробляє текст за своїми
-                    правилами); звіт показується лише на цьому екрані.
+                    не зберігаємо їх у себе — зовнішній провайдер обробляє текст за своїми
+                    правилами; звіт формується лише на цьому екрані й нікуди не надсилається.
+                    Деталі —{' '}
+                    <a
+                      href="./privacy.html"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-christmas-gold underline decoration-dotted underline-offset-2 hover:opacity-80"
+                    >
+                      політика конфіденційності
+                    </a>
+                    .
                   </span>
                 </label>
 
@@ -488,15 +511,19 @@ export default function Home() {
                         disabled={llm.loading}
                         onClick={() => {
                           // Історія розмови: репліки героя → assistant, бажання дитини → user.
+                          // Клієнт передає лише id героя, ім'я, вік і репліки.
+                          // Системний промпт і SAFETY_RULES будує сервер.
                           const history: LlmMessage[] = [
                             ...dialogueLog.map((log) => ({ role: 'assistant' as const, content: log.text })),
-                            {
-                              role: 'user',
-                              content: `${childName.trim()} (${childAge} років) каже: ${simulatedGift.trim() || '(мовчить)'}`,
-                            },
+                            { role: 'user', content: simulatedGift.trim() || '(мовчить)' },
                           ];
                           resetSpeechQueue();
-                          llm.ask(selectedChar.systemPrompt, history);
+                          llm.ask({
+                            characterId: selectedChar.id,
+                            childName: safeChildName(childName),
+                            childAge,
+                            messages: history,
+                          });
                         }}
                         className={
                           llm.loading
@@ -584,7 +611,7 @@ export default function Home() {
             </div>
 
             <button
-              onClick={() => { clearTimers(); tts.cancel(); resetSpeechQueue(); setStep('config'); setSimulatedGift(''); setChildName(''); setDialogueLog([]); }}
+              onClick={() => { clearTimers(); tts.cancel(); resetSpeechQueue(); setStep('config'); setSimulatedGift(''); setChildName(''); setDialogueLog([]); setConsent(false); }}
               className="px-8 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow-lg cursor-pointer"
             >
               Створити новий дзвінок

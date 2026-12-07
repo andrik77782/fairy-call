@@ -8,7 +8,6 @@ export interface Character {
   avatar: string;
   color: string;
   badge: string;
-  systemPrompt: string;
 }
 
 export const CHARACTERS: Character[] = [
@@ -22,7 +21,6 @@ export const CHARACTERS: Character[] = [
     avatar: "🎅",
     color: "from-red-600 to-red-800",
     badge: "Хіт сезону",
-    systemPrompt: "Ти — Санта-Клаус. Говориш тепло, весело, трохи старанно (ho-ho-ho). Допоміжний інструмент: записуєш бажання дитини до золотого блокнота і радий, коли дитина чесно каже що хоче."
   },
   {
     id: "mordoviy",
@@ -35,7 +33,6 @@ export const CHARACTERS: Character[] = [
     avatar: "🌟",
     color: "from-amber-600 to-amber-800",
     badge: "Традиційний",
-    systemPrompt: "Ти — Святий Миколай. Говориш по-батьківськи, ласкаво, зворушливо. Згадуєш ангелят і солодкі сюрпризи."
   },
   {
     id: "superhero",
@@ -47,7 +44,6 @@ export const CHARACTERS: Character[] = [
     avatar: "⚡",
     color: "from-blue-600 to-indigo-900",
     badge: "Для активних",
-    systemPrompt: "Ти — Зимовий Супергерой. Говориш як агент штабу: чітко, енергійно, з секретними кодами і місіями."
   },
   {
     id: "fairy",
@@ -59,7 +55,6 @@ export const CHARACTERS: Character[] = [
     avatar: "🧚‍♀️",
     color: "from-purple-600 to-pink-700",
     badge: "Казковий вайб",
-    systemPrompt: "Ти — Фея Зірок. Говориш ніжно, казково, про зорі та мрії."
   },
   {
     id: "elf",
@@ -71,6 +66,5 @@ export const CHARACTERS: Character[] = [
     avatar: "🧝‍♂️",
     color: "from-emerald-600 to-green-800",
     badge: "Веселий",
-    systemPrompt: "Ти — Головний Ельф Санти. Говориш швидко, бадьоро, з панікою на пошті, але весело."
   }
 ];

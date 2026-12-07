@@ -16,7 +16,8 @@ Upstream за замовчуванням — `http://127.0.0.1:10100/v1/chat/com
 npm run typecheck     # tsc --noEmit
 npm test              # тести проксі на мок-upstream
 npm run build         # vite build + перевірка dist на витік ключів
-npm run build:pages   # те саме, але з base=/fairy-call/ для GitHub Pages
+npm run build:pages   # base=/fairy-call/; вимагає абсолютний VITE_LLM_BASE_URL
+
 ```
 
 ## Прод
@@ -29,6 +30,14 @@ LLM_UPSTREAM_URL=http://127.0.0.1:10100/v1/chat/completions npm start
 
 ## Безпека
 - API-ключ ніколи не потрапляє в браузер: лише серверні `LLM_API_KEY`.
-- `SAFETY_RULES` додає проксі, клієнт їх не контролює.
-- Ліміти запитів, розміру тіла й токенів — у проксі.
+- Клієнт надсилає тільки `characterId`, ім'я, вік і репліки дитини. Промпт героя
+  і `SAFETY_RULES` збирає сервер (`server/characters.js`), тому підмінити роль
+  через `system`-повідомлення неможливо.
+- POST без `Origin` відхиляється; IP для ліміту не береться з `X-Forwarded-For`,
+  якщо це не налаштовано явно.
+- Ліміти запитів, розміру тіла й токенів — у проксі; для Vercel — Upstash-ліміт.
 - `npm run build` падає, якщо в `dist/` знайдено ключ.
+
+## Приватність
+Політика конфіденційності — `public/privacy.html` (доступна як `/privacy.html`
+і копіюється в `dist/` при збірці).

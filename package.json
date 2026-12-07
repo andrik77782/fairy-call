@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/check-dist-secrets.mjs",
-    "build:pages": "vite build --base=/fairy-call/ && node scripts/check-dist-secrets.mjs",
+    "build:pages": "vite build --base=/fairy-call/ && node scripts/check-dist-secrets.mjs && node scripts/check-pages-config.mjs",
     "start": "node server/index.js",
     "preview": "npm run build && node server/index.js",
     "typecheck": "tsc --noEmit",
