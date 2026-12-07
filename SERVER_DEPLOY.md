@@ -108,6 +108,25 @@ LLM_UPSTREAM_URL=http://127.0.0.1:10100/v1/chat/completions npm start
 Якщо llama-server на іншій машині — тунель (cloudflared) як upstream; ключ усе одно
 лишається на нашому проксі. Дані дітей не йдуть у сторонній API.
 
+### Reasoning-моделі (Qwen)
+Локальний llama-server віддає «думання» в `delta.reasoning_content`. Якщо його не
+вимкнути, весь `max_tokens` іде в reasoning, а `content` лишається порожнім —
+дитина не чує відповіді. Тому проксі за замовчуванням додає
+`chat_template_kwargs: { enable_thinking: false }`. Для зовнішніх провайдерів, які
+не знають цього поля, задайте `LLM_DISABLE_THINKING=0`.
+
+### Фільтр вихідного тексту
+Промпт не гарантує виконання правил, тому проксі перевіряє `delta.content` **до**
+відправки клієнту (`server/outputGuard.js`):
+- обіцянки таємниці («нікому не розкажу», «між нами»);
+- телефони, e-mail, вулиці/будинки (навіть казкові).
+
+На збіг стрім обривається, upstream скасовується, а клієнт отримує безпечне
+завершення («Але це не таємниця: розкажи про це мамі, татові…»). Вміст відповіді
+не логується — лише факт спрацювання. Вимкнення: `LLM_OUTPUT_GUARD=0`.
+Це евристика, не повноцінний модератор: перед комерцією потрібен зовнішній
+moderation-сервіс або людський аудит.
+
 ### Закритий тунель до GPU (Cloudflare Access)
 Публічний quick tunnel (`*.trycloudflare.com`) відкриває llama-server будь-кому, хто
 знає URL, повз наш проксі й ліміти. Тому для тестів — **named tunnel + Cloudflare Access**
@@ -165,6 +184,10 @@ npm start
   Cloudflare Access і `LLM_UPSTREAM_HEADERS` (див. «Закритий тунель до GPU»).
 
 ## GitHub Pages + окремий проксі
+> **Стан 07.12.2026:** публічний сайт живе на Vercel, гілку `gh-pages` видалено
+> (вона містила стару неробочу збірку). Нижче — варіант, якщо колись знадобиться
+> статичне дзеркало.
+
 GitHub Pages — лише статика; `/api/llm` там не існує. Варіант:
 1. Проксі на VPS/Vercel: `https://proxy.example.com/api/llm`.
 2. При збірці: `VITE_LLM_BASE_URL=https://proxy.example.com/api/llm npm run build:pages`

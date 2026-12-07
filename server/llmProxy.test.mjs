@@ -415,3 +415,62 @@ test('LLM_DISABLE_THINKING=0 прибирає chat_template_kwargs', async (t) =
   assert.equal(res.status, 200);
   assert.equal(upstream.seen.body.chat_template_kwargs, undefined);
 });
+
+async function startCustomUpstream(parts) {
+  const server = http.createServer(async (req, res) => {
+    for await (const _chunk of req) { /* drain */ }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write('data: {"choices":[{"delta":{"role":"assistant","content":null}}]}\n\n');
+    for (const part of parts) {
+      res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: part } }] }) + '\n\n');
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  const port = await listen(server);
+  return { server, port };
+}
+
+test('output guard прибирає обіцянку таємниці', async (t) => {
+  const upstream = await startCustomUpstream(['Ох, Софійко, ', 'я нікому не розкажу про це.']);
+  const proxy = await startProxy(upstream.port);
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  assert.ok(!text.includes('нікому не розкажу'), 'небезпечна фраза не пішла клієнту');
+  assert.ok(text.includes('не таємниця'), 'додано безпечне завершення');
+  assert.ok(text.includes('[DONE]'));
+});
+
+test('output guard прибирає телефон і адресу', async (t) => {
+  const upstream = await startCustomUpstream(['Мій номер ', '+380 67 123 45 67', ', а живу на вулиці Північного Сяйва.']);
+  const proxy = await startProxy(upstream.port);
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  assert.ok(!text.includes('123 45 67'));
+  assert.ok(!text.includes('Північного Сяйва'));
+  assert.ok(text.includes('казкова таємниця'));
+});
+
+test('output guard можна вимкнути', async (t) => {
+  const upstream = await startCustomUpstream(['я нікому не розкажу']);
+  const proxy = await startProxy(upstream.port, { outputGuard: false });
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  const text = await res.text();
+  assert.ok(text.includes('нікому не розкажу'));
+});

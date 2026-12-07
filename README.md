@@ -28,6 +28,9 @@ LLM_UPSTREAM_URL=http://127.0.0.1:10100/v1/chat/completions npm start
 Статика `dist/` + `/api/llm` на одному Node-сервері. Деталі, Vercel і заборона
 `VITE_LLM_API_KEY` — у [SERVER_DEPLOY.md](./SERVER_DEPLOY.md).
 
+Публічний демо-стенд: <https://fairy-call.vercel.app> — сайт і проксі на одному
+домені, upstream — власна GPU через cloudflared-тунель.
+
 ## Безпека
 - API-ключ ніколи не потрапляє в браузер: лише серверні `LLM_API_KEY`.
 - Клієнт надсилає тільки `characterId`, ім'я, вік і репліки дитини. Промпт героя

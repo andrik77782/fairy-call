@@ -1,4 +1,6 @@
+import { StringDecoder } from 'node:string_decoder';
 import { buildSystemPrompt } from './characters.js';
+import { findUnsafePhrase, OUTPUT_FALLBACKS } from './outputGuard.js';
 
 const DEFAULTS = Object.freeze({
   upstreamUrl: 'http://127.0.0.1:10100/v1/chat/completions',
@@ -16,6 +18,8 @@ const DEFAULTS = Object.freeze({
   // Локальні reasoning-моделі (Qwen) інакше витрачають весь max_tokens на
   // reasoning_content, і клієнт отримує порожній content. Вимикаємо «думання».
   disableThinking: true,
+  // Перевірка згенерованого тексту: таємниці, телефони, адреси, e-mail.
+  outputGuard: true,
   maxMessageChars: 4000,
   maxTotalChars: 8000,
   allowedOrigins: [],
@@ -79,6 +83,7 @@ export function configFromEnv() {
     maxTokens: envInt('MAX_TOKENS'),
     maxAssistantMessages: envInt('MAX_ASSISTANT_MESSAGES'),
     disableThinking: envBool('LLM_DISABLE_THINKING'),
+    outputGuard: envBool('LLM_OUTPUT_GUARD'),
     allowedOrigins: envList('ALLOWED_ORIGINS'),
     upstreamTimeoutMs: envInt('UPSTREAM_TIMEOUT_MS'),
     upstreamHeaders: envValue('LLM_UPSTREAM_HEADERS'),
@@ -167,6 +172,7 @@ function mergeConfig(overrides = {}) {
     : [];
   merged.requireOrigin = !(merged.requireOrigin === false || merged.requireOrigin === '0' || merged.requireOrigin === 'false');
   merged.disableThinking = !(merged.disableThinking === false || merged.disableThinking === '0' || merged.disableThinking === 'false');
+  merged.outputGuard = !(merged.outputGuard === false || merged.outputGuard === '0' || merged.outputGuard === 'false');
   merged.trustProxy = merged.trustProxy === true || merged.trustProxy === '1' || merged.trustProxy === 'true';
   merged.trustedIpHeader = String(merged.trustedIpHeader ?? '').trim().toLowerCase();
   merged.rateLimitStore = String(merged.rateLimitStore ?? 'memory').trim().toLowerCase();
@@ -614,9 +620,59 @@ export function createLlmHandler(overrides = {}) {
       res.setHeader('X-Accel-Buffering', 'no');
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
+      const decoder = new StringDecoder('utf8');
+      let sseBuffer = '';
+      let spoken = '';
+      let guardHit = null;
+
       try {
         for await (const chunk of upstream.body) {
           if (res.writableEnded || res.destroyed) break;
+
+          // Перевіряємо content ДО відправки: образливий шматок не дійде до дитини.
+          if (config.outputGuard && !guardHit) {
+            sseBuffer += decoder.write(chunk).replace(/\r\n/g, '\n');
+            if (sseBuffer.length > 64 * 1024) sseBuffer = sseBuffer.slice(-4096);
+            let boundary;
+            while ((boundary = sseBuffer.indexOf('\n\n')) >= 0) {
+              const block = sseBuffer.slice(0, boundary);
+              sseBuffer = sseBuffer.slice(boundary + 2);
+              const line = block.split('\n').find((item) => item.startsWith('data: '));
+              if (!line) continue;
+              const data = line.slice(6);
+              if (data === '[DONE]') continue;
+              try {
+                const event = JSON.parse(data);
+                const content = event && event.choices && event.choices[0]
+                  && event.choices[0].delta && event.choices[0].delta.content;
+                if (!content) continue;
+                spoken = (spoken + content).slice(-4000);
+                guardHit = findUnsafePhrase(spoken);
+                if (guardHit) break;
+              } catch {
+                // Неповний або невалідний event — не привід рвати стрім.
+              }
+            }
+            if (guardHit) {
+              // Значення не логуємо: у тексті можуть бути дані дитини.
+              console.warn('[llm] output guard спрацював: ' + guardHit);
+              if (upstream.body && typeof upstream.body.cancel === 'function') {
+                await upstream.body.cancel().catch(() => {});
+              }
+              controller.abort();
+              const safe = JSON.stringify({
+                choices: [{
+                  index: 0,
+                  delta: { content: ' … ' + OUTPUT_FALLBACKS[guardHit] },
+                  finish_reason: 'stop',
+                }],
+              });
+              res.write('data: ' + safe + '\n\n');
+              res.write('data: [DONE]\n\n');
+              break;
+            }
+          }
+
           if (!res.write(chunk)) {
             await new Promise((resolve) => {
               const done = () => {

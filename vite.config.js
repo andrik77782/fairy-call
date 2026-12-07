@@ -36,6 +36,7 @@ function llmProxyPlugin(mode) {
         maxTokens: num(env.MAX_TOKENS),
         maxAssistantMessages: num(env.MAX_ASSISTANT_MESSAGES),
         disableThinking: bool(env.LLM_DISABLE_THINKING),
+        outputGuard: bool(env.LLM_OUTPUT_GUARD),
         allowedOrigins: env.ALLOWED_ORIGINS
           ? env.ALLOWED_ORIGINS.split(',').map((item) => item.trim()).filter(Boolean)
           : undefined,
