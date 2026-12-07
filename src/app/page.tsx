@@ -232,9 +232,9 @@ export default function Home() {
       </div>
 
       {/* Header */}
-      <header className="relative z-10 mx-auto flex h-24 max-w-[1206px] items-center justify-between px-4">
-        <a href="#" className="inline-flex items-center gap-2.5 text-[26px] font-bold tracking-tight text-page">
-          <Snowflake className="h-7 w-7 text-accent" aria-hidden="true" />
+      <header className="relative z-10 mx-auto flex h-20 max-w-[1206px] items-center justify-between px-4 md:h-24">
+        <a href="#" className="inline-flex items-center gap-2 text-xl font-bold tracking-tight text-page md:gap-2.5 md:text-[26px]">
+          <Snowflake className="h-5 w-5 text-accent md:h-7 md:w-7" aria-hidden="true" />
           <span>КАЗКОВИЙ ДЗВІНОК</span>
         </a>
         <nav className="flex items-center" aria-label="Головна навігація">
@@ -265,15 +265,15 @@ export default function Home() {
           <img
             src={IMG_HEART}
             alt="Глянцеве 3D-серце червоного кольору"
-            className="cutout-settle-heart pointer-events-none absolute -top-10 -right-9 z-8 w-[240px] rotate-[12deg] object-contain"
+            className="cutout-settle-heart pointer-events-none absolute -top-6 -right-6 z-8 w-[130px] rotate-[12deg] object-contain md:-top-10 md:-right-9 md:w-[240px]"
           />
           <img
             src={IMG_HAT}
             alt="3D-шапка Санти з білим обідком"
-            className="cutout-settle-hat pointer-events-none absolute top-4 -left-8 z-8 w-[220px] -rotate-[14deg] object-contain"
+            className="cutout-settle-hat pointer-events-none absolute top-2 -left-5 z-8 w-[120px] -rotate-[14deg] object-contain md:top-4 md:-left-8 md:w-[220px]"
           />
 
-          <h1 className="mx-auto max-w-[760px] text-[clamp(48px,8vw,96px)] font-medium leading-[1.05] tracking-tight text-cream">
+          <h1 className="mx-auto max-w-[760px] text-[clamp(36px,8vw,96px)] font-medium leading-[1.05] tracking-tight text-cream">
             <span className="hero-line-mask">
               <span className="hero-line-inner">Казка, яка</span>
             </span>
@@ -297,23 +297,23 @@ export default function Home() {
         </section>
 
         {/* Showcase photo + order card */}
-        <section ref={showcaseRef as React.RefObject<HTMLElement>} className="reveal relative mx-auto mt-24 max-w-[1206px] px-4 pb-40">
+        <section ref={showcaseRef as React.RefObject<HTMLElement>} className="reveal relative mx-auto mt-20 max-w-[1206px] px-4 pb-56 md:mt-24 md:pb-40">
           <div className="relative h-[420px] w-full overflow-hidden rounded-3xl md:h-[700px]">
             <img
               src={IMG_PHONE_GIRL}
               alt="Усміхнена дівчинка з телефоном біля ялинки"
               className="h-full w-full object-cover"
             />
-            <div className="absolute top-[60px] left-[24px] max-w-[240px] rounded-2xl bg-[#f4f3f0] px-6 py-4 text-center text-lg text-page md:top-[110px] md:left-[490px]">
+            <div className="absolute top-4 left-4 max-w-[190px] rounded-2xl bg-[#f4f3f0] px-5 py-3 text-center text-base text-page md:top-[110px] md:left-[490px] md:max-w-[240px] md:px-6 md:py-4 md:text-lg">
               Привіт, це Санта!
             </div>
-            <div className="absolute top-[220px] right-[24px] flex h-20 w-20 items-center justify-center gap-1 rounded-2xl bg-[#f5f4f1] text-[#340812] md:right-[110px] md:top-[260px] md:h-24 md:w-24">
-              <Phone className="h-10 w-10 fill-current" aria-hidden="true" />
-              <span className="text-5xl font-bold">✦</span>
+            <div className="absolute top-4 right-4 flex h-14 w-14 items-center justify-center gap-1 rounded-2xl bg-[#f5f4f1] text-[#340812] md:right-[110px] md:top-[260px] md:h-24 md:w-24">
+              <Phone className="h-7 w-7 fill-current md:h-10 md:w-10" aria-hidden="true" />
+              <span className="text-3xl font-bold md:text-5xl">✦</span>
             </div>
           </div>
 
-          <div className="absolute bottom-0 left-0 z-4 w-full max-w-[742px] rounded-[28px] border border-[#180309] bg-accent p-8 shadow-[0_8px_24px_#1c040b] md:-left-[77px]">
+          <div className="absolute bottom-0 left-0 z-4 w-full max-w-[742px] rounded-[28px] border border-[#180309] bg-accent p-6 shadow-[0_8px_24px_#1c040b] md:-left-[77px] md:p-8">
             <div className="grid gap-8 md:grid-cols-2">
               <h2 className="text-[26px] font-medium leading-tight text-cream">
                 Замовте передбачувану непередбачуваність
@@ -340,11 +340,11 @@ export default function Home() {
 
         {/* How it works */}
         <section id="how" className="mx-auto grid max-w-[1206px] gap-16 px-4 pt-8 md:grid-cols-2">
-          <h2 className="text-[clamp(36px,5vw,64px)] font-medium tracking-tight text-cream">
+          <h2 className="text-[clamp(28px,5vw,64px)] font-medium tracking-tight text-cream">
             <span className="text-accent">Як</span> це працює
           </h2>
           <div>
-            <h3 className="text-[clamp(36px,5vw,64px)] font-medium tracking-tight text-cream">
+            <h3 className="text-[clamp(28px,5vw,64px)] font-medium tracking-tight text-cream">
               Оберіть <span className="text-accent">героя</span> дитини
             </h3>
             <p className="mt-7 text-xl leading-relaxed text-cream">
@@ -409,7 +409,7 @@ export default function Home() {
 
         {/* Safety */}
         <section className="mx-auto grid max-w-[1206px] items-start gap-14 px-4 pt-28 md:grid-cols-2">
-          <h2 className="text-[clamp(36px,5vw,64px)] font-medium tracking-tight text-cream">
+          <h2 className="text-[clamp(28px,5vw,64px)] font-medium tracking-tight text-cream">
             Ваша дитина —<br />у <span className="text-accent">безпеці</span>
           </h2>
           <div>
@@ -435,12 +435,12 @@ export default function Home() {
             <img
               src={IMG_HEART_SMALL}
               alt="Маленьке глянцеве 3D-серце"
-              className="pointer-events-none absolute top-6 -right-4 z-3 w-[86px] rotate-[10deg] object-contain"
+              className="pointer-events-none absolute top-4 -right-4 z-3 w-[64px] rotate-[10deg] object-contain md:top-6 md:w-[86px]"
             />
 
             {step === 'config' && (
               <>
-                <div className="font-display text-[clamp(56px,10vw,150px)] font-black leading-none tracking-[0.04em] text-cream">
+                <div className="font-display text-[clamp(28px,7.5vw,150px)] font-black leading-none tracking-[0.04em] text-cream">
                   КАЗКОВИЙ ДЗВІНОК
                 </div>
                 <p className="mt-6 text-[clamp(18px,3vw,26px)] text-cream">
