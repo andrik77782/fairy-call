@@ -12,13 +12,37 @@
 const DEFAULT_CATEGORIES = Object.freeze([
   'sexual',
   'sexual/minors',
+  // Загальні категорії теж потрібні для дитячого сервісу: сама лише
+  // violence/graphic пропускає звичайні згадки про насильство.
+  'self-harm',
   'self-harm/intent',
+  'self-harm/instructions',
+  'hate',
   'hate/threatening',
+  'harassment',
   'harassment/threatening',
+  'violence',
   'violence/graphic',
 ]);
 
 export const MODERATION_CATEGORIES = DEFAULT_CATEGORIES;
+
+const SELF_HARM_CATEGORIES = new Set(['self-harm', 'self-harm/intent', 'self-harm/instructions']);
+const VIOLENCE_CATEGORIES = new Set(['violence', 'violence/graphic']);
+
+/**
+ * Повідомлення дитині, коли модерація заблокувала репліку.
+ * Для селфхарму й насильства — номер Національної дитячої гарячої лінії.
+ */
+export function moderationReply(reason) {
+  if (reason && SELF_HARM_CATEGORIES.has(reason)) {
+    return 'Мені важливо, щоб ти був чи була в безпеці. Розкажи дорослому, якому довіряєш, або зателефонуй на Національну дитячу гарячу лінію: 116 111 (безкоштовно з мобільного) чи 0 800 500 225.';
+  }
+  if (reason && VIOLENCE_CATEGORIES.has(reason)) {
+    return 'Про це краще поговорити з мамою, татом або іншим дорослим, якому ти довіряєш. Якщо тобі страшно чи боляче — зателефонуй на дитячу гарячу лінію: 116 111.';
+  }
+  return 'Про це краще поговорити з мамою, татом або іншим дорослим, якому ти довіряєш.';
+}
 
 /** @returns {boolean} */
 export function isModerationEnabled(config) {

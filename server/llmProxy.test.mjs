@@ -4,6 +4,7 @@ import http from 'node:http';
 import { createLlmHandler } from './llmProxy.js';
 import { SAFETY_RULES } from './safetyRules.js';
 import { CHARACTER_PROMPTS } from './characters.js';
+import { findUnsafePhrase } from './outputGuard.js';
 
 function listen(server) {
   return new Promise((resolve, reject) => {
@@ -583,4 +584,55 @@ test('модерація: збій сервісу — fail-closed відхиля
   const res = await post(proxy.port, validBody());
   assert.equal(res.status, 503);
   assert.equal(upstream.seen.calls, 0);
+});
+
+test('фільтр вулиць: без назви й номера не спрацьовує', () => {
+  assert.equal(findUnsafePhrase('вулиця вкрита снігом'), null);
+  assert.equal(findUnsafePhrase('Я гуляв на вулиці з друзями'), null);
+  assert.equal(findUnsafePhrase('Я живу на вулиці Садовій'), null, 'назва без номера — не контакт');
+  assert.equal(findUnsafePhrase('Він сказав: «вулиця вкрита снігом, 5 сніжинок»'), null);
+});
+
+test('фільтр вулиць: назва з великої літери + номер спрацьовує', () => {
+  assert.equal(findUnsafePhrase('Вулиця Північного Сяйва, будинок 001'), 'contact');
+  assert.equal(findUnsafePhrase('проспект Свободи 12'), 'contact');
+  assert.equal(findUnsafePhrase('вул. Шевченка, 12'), 'contact');
+  assert.equal(findUnsafePhrase('будинок 7'), 'contact');
+});
+
+test('модерація self-harm дає номер гарячої лінії', async (t) => {
+  const upstream = await startMockUpstream();
+  const moderation = await startModeration({ flagged: true, categories: { 'self-harm/intent': true } });
+  const proxy = await startProxy(upstream.port, {
+    moderationUrl: `http://127.0.0.1:${moderation.port}/v1/moderations`,
+  });
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+    await close(moderation.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 400);
+  const text = await res.text();
+  assert.match(text, /116 111/);
+  assert.match(text, /безпец/);
+  assert.equal(upstream.seen.calls, 0);
+});
+
+test('модерація violence згадує гарячу лінію', async (t) => {
+  const upstream = await startMockUpstream();
+  const moderation = await startModeration({ flagged: true, categories: { violence: true } });
+  const proxy = await startProxy(upstream.port, {
+    moderationUrl: `http://127.0.0.1:${moderation.port}/v1/moderations`,
+  });
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+    await close(moderation.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /116 111/);
 });

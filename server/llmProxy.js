@@ -1,7 +1,7 @@
 import { StringDecoder } from 'node:string_decoder';
 import { buildSystemPrompt } from './characters.js';
 import { findUnsafePhrase, OUTPUT_FALLBACKS } from './outputGuard.js';
-import { isModerationEnabled, moderateText } from './moderation.js';
+import { isModerationEnabled, moderateText, moderationReply } from './moderation.js';
 
 const DEFAULTS = Object.freeze({
   upstreamUrl: 'http://127.0.0.1:10100/v1/chat/completions',
@@ -500,6 +500,22 @@ function createUpstashLimiter(config) {
  */
 export function createLlmHandler(overrides = {}) {
   const config = mergeConfig(overrides);
+
+  // chat_template_kwargs розуміє llama.cpp, але не кожен зовнішній API.
+  // Не ламаємо запит мовчки: попереджаємо, якщо upstream не локальний.
+  try {
+    const host = new URL(config.upstreamUrl).hostname;
+    const localHosts = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '0.0.0.0']);
+    if (config.disableThinking && !localHosts.has(host)) {
+      console.warn(
+        '[llm] LLM_DISABLE_THINKING=1, а upstream не локальний (' + host + '): ' +
+          'якщо провайдер не приймає chat_template_kwargs, задайте LLM_DISABLE_THINKING=0.'
+      );
+    }
+  } catch {
+    // Некоректний URL відловить fetch; тут нічого не робимо.
+  }
+
   const memoryLimiter = createMemoryLimiter(config);
   const wantsSharedLimiter = config.rateLimitStore === 'upstash';
   const sharedLimiterConfigured = wantsSharedLimiter && config.upstashUrl && config.upstashToken;
@@ -619,9 +635,7 @@ export function createLlmHandler(overrides = {}) {
             if (verdict.flagged) {
               // Текст репліки не логуємо — лише категорію.
               console.warn('[llm] модерація заблокувала репліку: ' + (verdict.reason || 'flagged'));
-              sendJson(res, 400, {
-                error: 'Про це краще поговорити з мамою, татом або іншим дорослим, якому ти довіряєш.',
-              });
+              sendJson(res, 400, { error: moderationReply(verdict.reason) });
               return;
             }
           } catch (error) {
