@@ -261,7 +261,7 @@ export default function Home() {
 
       <main className="relative z-5">
         {/* Hero */}
-        <section className="relative mx-auto max-w-[1206px] px-4 pt-3 text-center">
+        <section className="relative mx-auto max-w-[1206px] px-4 pt-24 text-center md:pt-3">
           <img
             src={IMG_HEART}
             alt="Глянцеве 3D-серце червоного кольору"
