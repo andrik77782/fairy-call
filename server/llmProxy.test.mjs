@@ -636,3 +636,86 @@ test('модерація violence згадує гарячу лінію', async (
   assert.equal(res.status, 400);
   assert.match(await res.text(), /116 111/);
 });
+
+import { createReplyLimiter, findSentenceEnds, countWords } from './replyLimit.js';
+
+test('лімітер: завершення речень — «...» і «5.5» не ламають підрахунок', () => {
+  assert.equal(findSentenceEnds('Тільки А...').length, 1, '«...» — одне завершення');
+  assert.equal(findSentenceEnds('5.5 разів.').length, 1, 'дріб не завершення');
+  assert.equal(findSentenceEnds('А... Б.').length, 2, 'два речення');
+  assert.equal(countWords('Хо-хо-хо!'), 1, 'Хо-хо-хо! — одне слово з дефісами');
+  assert.equal(countWords('Три чотири пʼять'), 3, 'апостроф не розриває слово');
+});
+
+test('лімітер: обрив на 3-му реченні, далі text=""', () => {
+  const limiter = createReplyLimiter({ maxSentences: 3 });
+  const first = limiter.push('Перше. Друге. Третє. Четверте.');
+  assert.equal(first.text, 'Перше. Друге. Третє. ');
+  assert.equal(first.done, true);
+  const second = limiter.push('Пʼяте.');
+  assert.equal(second.text, '');
+  assert.equal(second.done, true);
+});
+
+test('лімітер: стрімінг по токенах і вивантаження хвоста', () => {
+  const limiter = createReplyLimiter({ maxSentences: 2 });
+  const r1 = limiter.push('Не завершена думка');
+  assert.equal(r1.text, '', 'незавершене речення буферизується');
+  const r2 = limiter.push(', друже.');
+  assert.equal(r2.text, 'Не завершена думка, друже.', 'завершене речення виходить цілком');
+  assert.equal(r2.done, false);
+  const r3 = limiter.push('Ще одне речення.');
+  assert.equal(r3.text, 'Ще одне речення.');
+  assert.equal(r3.done, false, '2 речення — ще вліміт');
+  const tail = limiter.flush();
+  assert.equal(tail, '');
+});
+
+test('стрім: довга відповідь обривається на 3-му реченні з finish_reason stop', async (t) => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write('data: {"choices":[{"delta":{"content":"Перше речення. "}}]}\n\n');
+    res.write('data: {"choices":[{"delta":{"content":"Друге речення. "}}]}\n\n');
+    res.write('data: {"choices":[{"delta":{"content":"Третє речення. "}}]}\n\n');
+    res.write('data: {"choices":[{"delta":{"content":"Четверте речення, яке не мало б дійти."}}]}\n\n');
+    res.end('data: [DONE]\n\n');
+  });
+  const upstreamPort = await listen(server);
+  const proxy = await startProxy(upstreamPort);
+  t.after(async () => {
+    await close(proxy.server);
+    await close(server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  const contents = [...text.matchAll(/data: (\{.*\})/g)]
+    .map((m) => { try { return JSON.parse(m[1]).choices[0].delta.content || ''; } catch (e) { if (process.env.DEBUG_STREAM_TEST) console.log('PARSE ERR:', e.message, m[1].slice(0, 60)); return ''; } });
+  const joined = contents.join('');
+  if (process.env.DEBUG_STREAM_TEST) console.log('JOINED:', JSON.stringify(joined), 'CONTENTS:', JSON.stringify(contents));
+  assert.ok(joined.includes('Перше речення.') && joined.includes('Друге речення.'), 'перші речення дійшли');
+  assert.ok(joined.includes('Третє речення.'), 'третє речення дійшло');
+  assert.ok(!joined.includes('Четверте'), 'четверте речення обрізано');
+  assert.match(text, /"finish_reason":"stop"/, 'стрім закрито stop');
+  assert.match(text, /\[DONE\]/, 'є [DONE]');
+});
+
+test('стрім: хвіст без розділового знака вивантажується на [DONE]', async (t) => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write('data: {"choices":[{"delta":{"content":"Завершене речення. "},"finish_reason":"stop"}]}\n\n');
+    res.write('data: {"choices":[{"delta":{"content":"хвіст без точки"}}]}\n\n');
+    res.end('data: [DONE]\n\n');
+  });
+  const upstreamPort = await listen(server);
+  const proxy = await startProxy(upstreamPort);
+  t.after(async () => {
+    await close(proxy.server);
+    await close(server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  const text = await res.text();
+  assert.match(text, /хвіст без точки/, 'хвіст не загубився');
+});

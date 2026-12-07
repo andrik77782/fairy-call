@@ -1,6 +1,7 @@
 import { StringDecoder } from 'node:string_decoder';
 import { buildSystemPrompt } from './characters.js';
 import { findUnsafePhrase, OUTPUT_FALLBACKS } from './outputGuard.js';
+import { createReplyLimiter } from './replyLimit.js';
 import { isModerationEnabled, moderateText, moderationReply } from './moderation.js';
 
 const DEFAULTS = Object.freeze({
@@ -13,7 +14,12 @@ const DEFAULTS = Object.freeze({
   rateLimitWindowMs: 10 * 60 * 1000,
   maxConcurrent: 4,
   maxBodyBytes: 32 * 1024,
-  maxTokens: 160,
+  // Це і стеля, і значення за замовчуванням: клієнт довжину не задає.
+  // Українська токенізується погано (~3,4 токена на слово): 90 токенів ≈ 25–27 слів.
+  maxTokens: 90,
+  // Жорсткий ліміт довжини репліки: стрім обривається наприкінці речення.
+  maxSentences: 3,
+  maxWords: 30,
   // Температуру задає сервер: клієнт не може зробити модель хаотичнішою.
   temperature: 0.55,
   maxMessages: 20,
@@ -98,6 +104,8 @@ export function configFromEnv() {
     maxConcurrent: envInt('MAX_CONCURRENT'),
     maxBodyBytes: envInt('MAX_BODY_BYTES'),
     maxTokens: envInt('MAX_TOKENS'),
+    maxSentences: envInt('LLM_MAX_SENTENCES'),
+    maxWords: envInt('LLM_MAX_WORDS'),
     temperature: envFloat('LLM_TEMPERATURE'),
     maxAssistantMessages: envInt('MAX_ASSISTANT_MESSAGES'),
     disableThinking: envBool('LLM_DISABLE_THINKING'),
@@ -211,7 +219,7 @@ function mergeConfig(overrides = {}) {
   merged.moderationCategories = Array.isArray(merged.moderationCategories)
     ? merged.moderationCategories.map((item) => String(item).trim()).filter(Boolean)
     : null;
-  for (const key of ['rateLimitMax', 'rateLimitWindowMs', 'maxConcurrent', 'maxBodyBytes', 'maxTokens', 'maxAssistantMessages', 'upstreamTimeoutMs', 'moderationTimeoutMs']) {
+  for (const key of ['rateLimitMax', 'rateLimitWindowMs', 'maxConcurrent', 'maxBodyBytes', 'maxTokens', 'maxSentences', 'maxWords', 'maxAssistantMessages', 'upstreamTimeoutMs', 'moderationTimeoutMs']) {
     const value = Number(merged[key]);
     merged[key] = Number.isFinite(value) && value > 0 ? value : DEFAULTS[key];
   }
@@ -415,7 +423,7 @@ function buildPayload(body, config) {
     messages: [{ role: 'system', content: systemContent }, ...dialogue],
     // Ігноруємо body.temperature: її задає лише сервер (LLM_TEMPERATURE).
     temperature: config.temperature,
-    max_tokens: Math.round(clampNumber(body.max_tokens, 16, config.maxTokens, 120)),
+    max_tokens: Math.round(clampNumber(body.max_tokens, 16, config.maxTokens, config.maxTokens)),
     stream: true,
   };
 
@@ -697,59 +705,93 @@ export function createLlmHandler(overrides = {}) {
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
       const decoder = new StringDecoder('utf8');
+      const limiter = createReplyLimiter({ maxSentences: config.maxSentences, maxWords: config.maxWords });
+      const inspecting = config.outputGuard || config.maxSentences > 0 || config.maxWords > 0;
       let sseBuffer = '';
       let spoken = '';
       let guardHit = null;
+      let lengthReached = false;
 
       try {
         for await (const chunk of upstream.body) {
           if (res.writableEnded || res.destroyed) break;
 
-          // Перевіряємо content ДО відправки: образливий шматок не дійде до дитини.
-          if (config.outputGuard && !guardHit) {
+          let toWrite = chunk;
+
+          // Перевіряємо content ДО відправки клієнту: подія пишеться лише після перевірки.
+          if (inspecting) {
             sseBuffer += decoder.write(chunk).replace(/\r\n/g, '\n');
             if (sseBuffer.length > 64 * 1024) sseBuffer = sseBuffer.slice(-4096);
+            const out = [];
             let boundary;
             while ((boundary = sseBuffer.indexOf('\n\n')) >= 0) {
               const block = sseBuffer.slice(0, boundary);
               sseBuffer = sseBuffer.slice(boundary + 2);
+              let outBlock = block;
               const line = block.split('\n').find((item) => item.startsWith('data: '));
-              if (!line) continue;
-              const data = line.slice(6);
-              if (data === '[DONE]') continue;
-              try {
-                const event = JSON.parse(data);
-                const content = event && event.choices && event.choices[0]
-                  && event.choices[0].delta && event.choices[0].delta.content;
-                if (!content) continue;
-                spoken = (spoken + content).slice(-4000);
-                guardHit = findUnsafePhrase(spoken);
-                if (guardHit) break;
-              } catch {
-                // Неповний або невалідний event — не привід рвати стрім.
+              const data = line ? line.slice(6) : '';
+              if (data === '[DONE]') {
+                // Перш ніж пустити [DONE], віддаємо хвіст речення без
+                // кінцевого розділового знака — інакше він загубиться.
+                const tail = limiter.flush();
+                if (tail) {
+                  out.push('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: tail } }] }) + '\n\n');
+                }
+                out.push(block + '\n\n');
+                continue;
               }
-            }
-            if (guardHit) {
-              // Значення не логуємо: у тексті можуть бути дані дитини.
-              console.warn('[llm] output guard спрацював: ' + guardHit);
-              if (upstream.body && typeof upstream.body.cancel === 'function') {
-                await upstream.body.cancel().catch(() => {});
+              if (data) {
+                try {
+                  const event = JSON.parse(data);
+                  const choice = event && event.choices && event.choices[0];
+                  const content = choice && choice.delta && choice.delta.content;
+                  if (typeof content === 'string' && content) {
+                    const limited = limiter.push(content);
+                    if (limited.done) lengthReached = true;
+                    if (limited.text !== content) {
+                      choice.delta.content = limited.text;
+                      outBlock = 'data: ' + JSON.stringify(event);
+                    }
+                    spoken = (spoken + limited.text).slice(-4000);
+                    if (config.outputGuard) guardHit = findUnsafePhrase(spoken);
+                    if (guardHit) break;
+                  }
+                } catch {
+                  // Неповний або невалідний event — не привід рвати стрім.
+                }
               }
-              controller.abort();
-              const safe = JSON.stringify({
-                choices: [{
-                  index: 0,
-                  delta: { content: ' … ' + OUTPUT_FALLBACKS[guardHit] },
-                  finish_reason: 'stop',
-                }],
-              });
-              res.write('data: ' + safe + '\n\n');
-              res.write('data: [DONE]\n\n');
-              break;
+              out.push(outBlock + '\n\n');
+              if (lengthReached) break;
             }
+            toWrite = out.join('');
           }
 
-          if (!res.write(chunk)) {
+          const finishEarly = Boolean(guardHit) || lengthReached;
+          if (guardHit) {
+            // Значення не логуємо: у тексті можуть бути дані дитини.
+            console.warn('[llm] output guard спрацював: ' + guardHit);
+            const safe = JSON.stringify({
+              choices: [{
+                index: 0,
+                delta: { content: ' … ' + OUTPUT_FALLBACKS[guardHit] },
+                finish_reason: 'stop',
+              }],
+            });
+            toWrite += 'data: ' + safe + '\n\ndata: [DONE]\n\n';
+          } else if (lengthReached) {
+            const stop = JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+            toWrite += 'data: ' + stop + '\n\ndata: [DONE]\n\n';
+          }
+
+          if (finishEarly) {
+            // Далі модель не слухаємо: звільняємо GPU і з'єднання.
+            if (upstream.body && typeof upstream.body.cancel === 'function') {
+              await upstream.body.cancel().catch(() => {});
+            }
+            controller.abort();
+          }
+
+          if (toWrite.length > 0 && !res.write(toWrite)) {
             await new Promise((resolve) => {
               const done = () => {
                 res.off('drain', done);
@@ -760,12 +802,20 @@ export function createLlmHandler(overrides = {}) {
               res.once('close', done);
             });
           }
+          if (finishEarly) break;
         }
       } catch (error) {
         if (!clientGone && !controller.signal.aborted) {
           console.error('[llm] stream failed:', error?.message || error);
         }
       } finally {
+        // Стрім закінчився без [DONE] або без розділового знака: не губимо хвіст.
+        if (inspecting && !guardHit && !lengthReached && !res.writableEnded && !res.destroyed) {
+          const tail = limiter.flush();
+          if (tail) {
+            res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: tail } }] }) + '\n\n');
+          }
+        }
         if (!res.writableEnded && !res.destroyed) res.end();
       }
     } catch (error) {
