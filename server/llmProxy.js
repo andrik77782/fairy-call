@@ -2,6 +2,8 @@ import { buildSystemPrompt } from './characters.js';
 
 const DEFAULTS = Object.freeze({
   upstreamUrl: 'http://127.0.0.1:10100/v1/chat/completions',
+  // Додаткові заголовки до upstream (Cloudflare Access тощо). Лише на сервері.
+  upstreamHeaders: null,
   apiKey: '',
   model: '',
   rateLimitMax: 20,
@@ -75,6 +77,7 @@ export function configFromEnv() {
     maxAssistantMessages: envInt('MAX_ASSISTANT_MESSAGES'),
     allowedOrigins: envList('ALLOWED_ORIGINS'),
     upstreamTimeoutMs: envInt('UPSTREAM_TIMEOUT_MS'),
+    upstreamHeaders: envValue('LLM_UPSTREAM_HEADERS'),
     requireOrigin: envBool('REQUIRE_ORIGIN'),
     trustedIpHeader: envValue('TRUSTED_IP_HEADER'),
     // На Vercel платформа сама ставить X-Forwarded-For, тому довіряємо їй.
@@ -97,12 +100,62 @@ function normalizeOriginEntry(value) {
   }
 }
 
+const BLOCKED_UPSTREAM_HEADERS = new Set([
+  'host',
+  'content-length',
+  'content-type',
+  'authorization',
+  'connection',
+  'transfer-encoding',
+  'upgrade',
+  'te',
+  'trailer',
+]);
+
+/**
+ * LLM_UPSTREAM_HEADERS — JSON-об'єкт із додатковими заголовками до upstream.
+ * Потрібен для Cloudflare Access (CF-Access-Client-Id/Secret), коли llama-server
+ * стоїть за закритим тунелем. Значення ніколи не логуються.
+ */
+function parseUpstreamHeaders(value) {
+  if (value === undefined || value === null || value === '') return {};
+  let raw = value;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      console.warn('[llm] LLM_UPSTREAM_HEADERS: некоректний JSON — додаткові заголовки вимкнено.');
+      return {};
+    }
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    console.warn('[llm] LLM_UPSTREAM_HEADERS: очікується JSON-обʼєкт — додаткові заголовки вимкнено.');
+    return {};
+  }
+  const result = {};
+  for (const [name, headerValue] of Object.entries(raw)) {
+    const key = String(name).trim().toLowerCase();
+    const text = String(headerValue ?? '').trim();
+    if (!/^[a-z0-9_-]+$/.test(key) || BLOCKED_UPSTREAM_HEADERS.has(key)) {
+      console.warn('[llm] LLM_UPSTREAM_HEADERS: пропускаю заголовок "' + key + '" (заборонений або некоректний).');
+      continue;
+    }
+    if (!text || text.length > 2048 || /[\r\n\0]/.test(text)) {
+      console.warn('[llm] LLM_UPSTREAM_HEADERS: пропускаю заголовок "' + key + '" (некоректне значення).');
+      continue;
+    }
+    result[key] = text;
+  }
+  return result;
+}
+
 function mergeConfig(overrides = {}) {
   const merged = { ...DEFAULTS };
   for (const [key, value] of Object.entries({ ...configFromEnv(), ...overrides })) {
     if (value !== undefined && value !== null && value !== '') merged[key] = value;
   }
   merged.upstreamUrl = String(merged.upstreamUrl);
+  merged.upstreamHeaders = parseUpstreamHeaders(merged.upstreamHeaders);
   merged.apiKey = String(merged.apiKey ?? '');
   merged.model = String(merged.model ?? '');
   merged.allowedOrigins = Array.isArray(merged.allowedOrigins)
@@ -505,6 +558,7 @@ export function createLlmHandler(overrides = {}) {
 
       const payload = buildPayload(parsed, config);
       const headers = {
+        ...config.upstreamHeaders,
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
         'User-Agent': 'fairy-call-llm-proxy/1.0',

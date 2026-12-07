@@ -17,10 +17,11 @@ function close(server) {
 }
 
 async function startMockUpstream() {
-  const seen = { authorization: null, body: null, calls: 0 };
+  const seen = { authorization: null, body: null, calls: 0, headers: {} };
   const server = http.createServer(async (req, res) => {
     seen.calls += 1;
     seen.authorization = req.headers.authorization ?? null;
+    seen.headers = req.headers;
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     seen.body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -363,4 +364,40 @@ test('загальна довжина розмови обмежена', async (t
   const res = await post(proxy.port, validBody({ messages }));
   assert.equal(res.status, 400);
   assert.equal(upstream.seen.calls, 0);
+});
+
+test('LLM_UPSTREAM_HEADERS додаються, але не перекривають Authorization', async (t) => {
+  const upstream = await startMockUpstream();
+  const proxy = await startProxy(upstream.port, {
+    upstreamHeaders: {
+      'CF-Access-Client-Id': 'id.access',
+      'CF-Access-Client-Secret': 'secret.access',
+      authorization: 'Bearer attacker-supplied',
+      host: 'evil.example',
+    },
+  });
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 200);
+  assert.equal(upstream.seen.headers['cf-access-client-id'], 'id.access');
+  assert.equal(upstream.seen.headers['cf-access-client-secret'], 'secret.access');
+  assert.equal(upstream.seen.headers.authorization, 'Bearer test-secret-key', 'Authorization задає лише LLM_API_KEY');
+  assert.notEqual(upstream.seen.headers.host, 'evil.example', 'Host не можна підмінити');
+});
+
+test('некоректний LLM_UPSTREAM_HEADERS не ламає проксі', async (t) => {
+  const upstream = await startMockUpstream();
+  const proxy = await startProxy(upstream.port, { upstreamHeaders: '{not json' });
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 200);
+  assert.equal(upstream.seen.headers['cf-access-client-id'], undefined);
 });

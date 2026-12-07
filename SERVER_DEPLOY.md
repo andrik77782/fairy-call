@@ -108,6 +108,22 @@ LLM_UPSTREAM_URL=http://127.0.0.1:10100/v1/chat/completions npm start
 Якщо llama-server на іншій машині — тунель (cloudflared) як upstream; ключ усе одно
 лишається на нашому проксі. Дані дітей не йдуть у сторонній API.
 
+### Закритий тунель до GPU (Cloudflare Access)
+Публічний quick tunnel (`*.trycloudflare.com`) відкриває llama-server будь-кому, хто
+знає URL, повз наш проксі й ліміти. Тому для тестів — **named tunnel + Cloudflare Access**
+(service token):
+1. У Cloudflare Zero Trust створіть Access application для hostname тунелю й
+   service token (Client ID + Client Secret).
+2. На проксі задайте заголовки (лише серверна змінна, у браузер не потрапляє):
+   ```
+   LLM_UPSTREAM_HEADERS={"CF-Access-Client-Id":"....access","CF-Access-Client-Secret":"...."}
+   ```
+3. `LLM_UPSTREAM_URL` вказує на `https://<tunnel-host>/v1/chat/completions`.
+
+Проксі сам виставляє `host`, `content-type` й `authorization` — спроба підмінити їх
+через `LLM_UPSTREAM_HEADERS` ігнорується з warning. Значення заголовків не логуються;
+некоректний JSON лише вимикає додаткові заголовки, проксі працює далі.
+
 ## Режим C — зовнішній OpenAI-сумісний API
 ```
 LLM_UPSTREAM_URL=https://api.z.ai/api/paas/v4/chat/completions
@@ -133,7 +149,8 @@ npm start
 - У Project Settings → Environment Variables додати **без префікса VITE_**:
   `LLM_UPSTREAM_URL`, `LLM_API_KEY`, `LLM_MODEL`, за потреби `RATE_LIMIT_MAX`,
   `MAX_CONCURRENT`, `ALLOWED_ORIGINS`, `RATE_LIMIT_STORE`, `UPSTASH_REDIS_REST_URL`,
-  `UPSTASH_REDIS_REST_TOKEN`. **Не додавайте `TRUST_PROXY=0`** — Vercel потребує
+  `UPSTASH_REDIS_REST_TOKEN`, за закритого тунелю — `LLM_UPSTREAM_HEADERS`.
+  **Не додавайте `TRUST_PROXY=0`** — Vercel потребує
   авто-довіри до `X-Forwarded-For`.
 - Функція стрімить SSE; `maxDuration` 60 с у `vercel.json`. Тому `api/llm.js`
   ставить власний таймаут upstream 55 с (можна зменшити через `UPSTREAM_TIMEOUT_MS`)

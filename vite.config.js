@@ -39,6 +39,7 @@ function llmProxyPlugin(mode) {
           ? env.ALLOWED_ORIGINS.split(',').map((item) => item.trim()).filter(Boolean)
           : undefined,
         upstreamTimeoutMs: num(env.UPSTREAM_TIMEOUT_MS),
+        upstreamHeaders: env.LLM_UPSTREAM_HEADERS || undefined,
         requireOrigin: bool(env.REQUIRE_ORIGIN),
         trustedIpHeader: env.TRUSTED_IP_HEADER || undefined,
         trustProxy: bool(env.TRUST_PROXY),

@@ -53,7 +53,10 @@
    загальний патерн `VITE_*KEY/TOKEN/SECRET` у check-dist-secrets.
 7. **Prototype-chain (критичне):** `characterId` перевіряється через `Object.hasOwn`;
    `constructor`/`__proto__`/`toString` більше не потрапляють у system-промпт (тест).
-8. **Дрібні:** `X-Forwarded-Host` лише за довіреним проксі + перевірка схеми;
+8. **Закритий тунель:** `LLM_UPSTREAM_HEADERS` (JSON) додає серверні заголовки
+   до upstream (Cloudflare Access service token). `host`/`content-type`/`authorization`
+   підмінити неможливо; значення не логуються; некоректний JSON не ламає проксі.
+9. **Дрібні:** `X-Forwarded-Host` лише за довіреним проксі + перевірка схеми;
    Upstash без креденшелів — голосна помилка на старті; `ALLOWED_ORIGINS` нормалізується;
    нецілий вік відкидається; ім'я для greeting санітизується на клієнті; згода
    скидається після «Нового дзвінка»; privacy-політика уточнена (хто обробляє,
