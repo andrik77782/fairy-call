@@ -474,3 +474,113 @@ test('output guard можна вимкнути', async (t) => {
   const text = await res.text();
   assert.ok(text.includes('нікому не розкажу'));
 });
+
+test('temperature задає лише сервер', async (t) => {
+  const upstream = await startMockUpstream();
+  const proxy = await startProxy(upstream.port);
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+  });
+
+  const res = await post(proxy.port, validBody({ temperature: 1.9 }));
+  assert.equal(res.status, 200);
+  await res.text();
+  assert.equal(upstream.seen.body.temperature, 0.55, 'клієнт не може підвищити temperature');
+});
+
+async function startModeration({ status = 200, flagged = false, categories = {}, delayMs = 0 } = {}) {
+  const seen = { calls: 0, body: null, authorization: null };
+  const server = http.createServer(async (req, res) => {
+    seen.calls += 1;
+    seen.authorization = req.headers.authorization ?? null;
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    seen.body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    if (status !== 200) {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end('{"error":"boom"}');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ results: [{ flagged, categories }] }));
+  });
+  const port = await listen(server);
+  return { server, port, seen };
+}
+
+test('модерація блокує небезпечну репліку до upstream', async (t) => {
+  const upstream = await startMockUpstream();
+  const moderation = await startModeration({ flagged: true, categories: { 'sexual/minors': true } });
+  const proxy = await startProxy(upstream.port, {
+    moderationUrl: `http://127.0.0.1:${moderation.port}/v1/moderations`,
+    moderationApiKey: 'mod-key',
+  });
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+    await close(moderation.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /поговорити з мамою/);
+  assert.equal(upstream.seen.calls, 0, 'до моделі запит не пішов');
+  assert.equal(moderation.seen.calls, 1);
+  assert.equal(moderation.seen.authorization, 'Bearer mod-key');
+});
+
+test('модерація пропускає безпечну репліку', async (t) => {
+  const upstream = await startMockUpstream();
+  const moderation = await startModeration({ flagged: false, categories: { 'sexual/minors': false } });
+  const proxy = await startProxy(upstream.port, {
+    moderationUrl: `http://127.0.0.1:${moderation.port}/v1/moderations`,
+  });
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+    await close(moderation.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 200);
+  await res.text();
+  assert.equal(upstream.seen.calls, 1);
+});
+
+test('модерація: збій сервісу — fail-open за замовчуванням', async (t) => {
+  const upstream = await startMockUpstream();
+  const moderation = await startModeration({ status: 500 });
+  const proxy = await startProxy(upstream.port, {
+    moderationUrl: `http://127.0.0.1:${moderation.port}/v1/moderations`,
+  });
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+    await close(moderation.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 200);
+  await res.text();
+  assert.equal(upstream.seen.calls, 1);
+});
+
+test('модерація: збій сервісу — fail-closed відхиляє', async (t) => {
+  const upstream = await startMockUpstream();
+  const moderation = await startModeration({ status: 500 });
+  const proxy = await startProxy(upstream.port, {
+    moderationUrl: `http://127.0.0.1:${moderation.port}/v1/moderations`,
+    moderationFailMode: 'closed',
+  });
+  t.after(async () => {
+    await close(proxy.server);
+    await close(upstream.server);
+    await close(moderation.server);
+  });
+
+  const res = await post(proxy.port, validBody());
+  assert.equal(res.status, 503);
+  assert.equal(upstream.seen.calls, 0);
+});

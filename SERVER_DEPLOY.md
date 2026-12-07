@@ -49,7 +49,9 @@
 
 Інші ліміти проксі:
 - `Authorization: Bearer $LLM_API_KEY` додається лише на сервері;
-- примусово `stream: true`, `max_tokens` ≤ `MAX_TOKENS` (160), temperature 0..1.2;
+- примусово `stream: true`, `max_tokens` ≤ `MAX_TOKENS` (160); `temperature` задає
+  лише сервер (`LLM_TEMPERATURE`, за замовчуванням 0.55) — значення від клієнта
+  ігнорується;
 - 20 запитів / 10 хв на IP, 4 одночасні, тіло ≤ 32 КБ, ≤ 20 повідомлень;
 - не логує тексти діалогу чи ключ; скасовує upstream, якщо клієнт відключився;
   таймаут 90 с;
@@ -125,19 +127,59 @@ LLM_UPSTREAM_URL=http://127.0.0.1:10100/v1/chat/completions npm start
 завершення («Але це не таємниця: розкажи про це мамі, татові…»). Вміст відповіді
 не логується — лише факт спрацювання. Вимкнення: `LLM_OUTPUT_GUARD=0`.
 Це евристика, не повноцінний модератор: перед комерцією потрібен зовнішній
-moderation-сервіс або людський аудит.
+moderation-сервіс або людський аудит (див. нижче).
+
+### Зовнішня модерація входу (опційно)
+`server/moderation.js` викликає OpenAI-сумісний `/v1/moderations` для **останньої
+репліки дитини** до відправки моделі. Це єдина точка, де небезпечний запит ще можна
+зупинити без затримки: стрім не дозволяє перевірити відповідь до її показу.
+
+```
+MODERATION_URL=https://api.openai.com/v1/moderations
+MODERATION_API_KEY=...            # лише сервер
+MODERATION_MODEL=omni-moderation-latest
+MODERATION_TIMEOUT_MS=3000
+MODERATION_FAIL_MODE=closed       # open (типово) | closed
+MODERATION_CATEGORIES=sexual,sexual/minors,self-harm/intent,hate/threatening,harassment/threatening,violence/graphic
+```
+- Без `MODERATION_URL` модерація вимкнена і поведінка не змінюється.
+- Надісланий текст — лише репліка дитини, без імені й віку; сам текст не логується,
+  лише категорія спрацювання.
+- `fail-mode=open` пропускає репліку, якщо сервіс недоступний (щоб демо не падало);
+  для продакшену з дітьми — `closed`.
+- У політиці конфіденційності цей отримувач описаний умовно: якщо модерацію
+  ввімкнено, текст репліки передається сервісу модерації.
 
 ### Закритий тунель до GPU (Cloudflare Access)
 Публічний quick tunnel (`*.trycloudflare.com`) відкриває llama-server будь-кому, хто
-знає URL, повз наш проксі й ліміти. Тому для тестів — **named tunnel + Cloudflare Access**
-(service token):
-1. У Cloudflare Zero Trust створіть Access application для hostname тунелю й
-   service token (Client ID + Client Secret).
-2. На проксі задайте заголовки (лише серверна змінна, у браузер не потрапляє):
+знає URL, повз наш проксі й ліміти, і не має гарантій для SSE. Робочий варіант —
+**named tunnel + Cloudflare Access** (service token).
+
+Автоматизація створення тунелю:
+```powershell
+# один раз, інтерактивно (відкриє браузер):
+cloudflared tunnel login
+
+# створює тунель, DNS-запис і ~/.cloudflared/<tunnel>.yml:
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup_named_tunnel.ps1 -Hostname gpu.example.com
+```
+Скрипт не чіпає секрети Access і лише друкує наступні кроки; для служби —
+`-InstallService` (від адміністратора). Далі вручну:
+1. Zero Trust → Access → Applications → Add → Self-hosted; Domain = ваш hostname;
+   Policy: **Action = Service Auth**, Include = Service Token.
+2. Access → Service Auth → Create Service Token; збережіть Client ID і Client Secret
+   (секрет показується один раз).
+3. У Vercel → Environment Variables (без префікса `VITE_`):
    ```
+   LLM_UPSTREAM_URL=https://gpu.example.com/v1/chat/completions
    LLM_UPSTREAM_HEADERS={"CF-Access-Client-Id":"....access","CF-Access-Client-Secret":"...."}
    ```
-3. `LLM_UPSTREAM_URL` вказує на `https://<tunnel-host>/v1/chat/completions`.
+4. **Redeploy** — зміна env не діє без нового деплою.
+5. Перевірка: `curl.exe -i https://gpu.example.com/v1/models` без токена → 403,
+   через проксі → 200.
+
+Скрипт ідемпотентний: повторний запуск перевикористовує наявний тунель і DNS.
+`LLM_UPSTREAM_HEADERS` — лише серверна змінна; значення ніколи не логуються.
 
 Проксі сам виставляє `host`, `content-type` й `authorization` — спроба підмінити їх
 через `LLM_UPSTREAM_HEADERS` ігнорується з warning. Значення заголовків не логуються;
@@ -177,7 +219,8 @@ npm start
 
 ### Поточний демо-стенд (quick tunnel)
 - Сайт і проксі: `https://fairy-call.vercel.app` (один домен, CORS не потрібен).
-- Upstream — власна GPU: `cloudflared tunnel --url http://127.0.0.1:10100`,
+- Upstream — власна GPU: `cloudflared tunnel --url http://127.0.0.1:10100`
+  (тимчасово; стабільний варіант — `tools/setup_named_tunnel.ps1`),
   а в Vercel `LLM_UPSTREAM_URL=https://<random>.trycloudflare.com/v1/chat/completions`.
 - Quick tunnel **ефемерний** (новий URL після кожного перезапуску) і **відкритий**
   для всіх, хто знає адресу. Це режим тесту: після нього — named tunnel +

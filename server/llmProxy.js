@@ -1,6 +1,7 @@
 import { StringDecoder } from 'node:string_decoder';
 import { buildSystemPrompt } from './characters.js';
 import { findUnsafePhrase, OUTPUT_FALLBACKS } from './outputGuard.js';
+import { isModerationEnabled, moderateText } from './moderation.js';
 
 const DEFAULTS = Object.freeze({
   upstreamUrl: 'http://127.0.0.1:10100/v1/chat/completions',
@@ -13,6 +14,8 @@ const DEFAULTS = Object.freeze({
   maxConcurrent: 4,
   maxBodyBytes: 32 * 1024,
   maxTokens: 160,
+  // Температуру задає сервер: клієнт не може зробити модель хаотичнішою.
+  temperature: 0.55,
   maxMessages: 20,
   maxAssistantMessages: 12,
   // Локальні reasoning-моделі (Qwen) інакше витрачають весь max_tokens на
@@ -20,6 +23,15 @@ const DEFAULTS = Object.freeze({
   disableThinking: true,
   // Перевірка згенерованого тексту: таємниці, телефони, адреси, e-mail.
   outputGuard: true,
+  // Зовнішня модерація вхідної репліки (OpenAI-сумісний /v1/moderations).
+  // Вимкнена, поки не задано MODERATION_URL.
+  moderationUrl: '',
+  moderationApiKey: '',
+  moderationModel: '',
+  moderationTimeoutMs: 3000,
+  // open — пропустити репліку, якщо сервіс недоступний; closed — відмовити.
+  moderationFailMode: 'open',
+  moderationCategories: null,
   maxMessageChars: 4000,
   maxTotalChars: 8000,
   allowedOrigins: [],
@@ -57,6 +69,11 @@ function envInt(name) {
   return Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
+function envFloat(name) {
+  const value = Number.parseFloat(envValue(name) ?? '');
+  return Number.isFinite(value) ? value : undefined;
+}
+
 function envBool(name) {
   const value = envValue(name);
   if (value === undefined) return undefined;
@@ -81,9 +98,16 @@ export function configFromEnv() {
     maxConcurrent: envInt('MAX_CONCURRENT'),
     maxBodyBytes: envInt('MAX_BODY_BYTES'),
     maxTokens: envInt('MAX_TOKENS'),
+    temperature: envFloat('LLM_TEMPERATURE'),
     maxAssistantMessages: envInt('MAX_ASSISTANT_MESSAGES'),
     disableThinking: envBool('LLM_DISABLE_THINKING'),
     outputGuard: envBool('LLM_OUTPUT_GUARD'),
+    moderationUrl: envValue('MODERATION_URL'),
+    moderationApiKey: envValue('MODERATION_API_KEY'),
+    moderationModel: envValue('MODERATION_MODEL'),
+    moderationTimeoutMs: envInt('MODERATION_TIMEOUT_MS'),
+    moderationFailMode: envValue('MODERATION_FAIL_MODE'),
+    moderationCategories: envList('MODERATION_CATEGORIES'),
     allowedOrigins: envList('ALLOWED_ORIGINS'),
     upstreamTimeoutMs: envInt('UPSTREAM_TIMEOUT_MS'),
     upstreamHeaders: envValue('LLM_UPSTREAM_HEADERS'),
@@ -178,7 +202,16 @@ function mergeConfig(overrides = {}) {
   merged.rateLimitStore = String(merged.rateLimitStore ?? 'memory').trim().toLowerCase();
   merged.upstashUrl = String(merged.upstashUrl ?? '').trim();
   merged.upstashToken = String(merged.upstashToken ?? '').trim();
-  for (const key of ['rateLimitMax', 'rateLimitWindowMs', 'maxConcurrent', 'maxBodyBytes', 'maxTokens', 'maxAssistantMessages', 'upstreamTimeoutMs']) {
+  const temperature = Number(merged.temperature);
+  merged.temperature = Number.isFinite(temperature) ? clampNumber(temperature, 0, 1, DEFAULTS.temperature) : DEFAULTS.temperature;
+  merged.moderationUrl = String(merged.moderationUrl ?? '').trim();
+  merged.moderationApiKey = String(merged.moderationApiKey ?? '').trim();
+  merged.moderationModel = String(merged.moderationModel ?? '').trim();
+  merged.moderationFailMode = String(merged.moderationFailMode ?? 'open').trim().toLowerCase() === 'closed' ? 'closed' : 'open';
+  merged.moderationCategories = Array.isArray(merged.moderationCategories)
+    ? merged.moderationCategories.map((item) => String(item).trim()).filter(Boolean)
+    : null;
+  for (const key of ['rateLimitMax', 'rateLimitWindowMs', 'maxConcurrent', 'maxBodyBytes', 'maxTokens', 'maxAssistantMessages', 'upstreamTimeoutMs', 'moderationTimeoutMs']) {
     const value = Number(merged[key]);
     merged[key] = Number.isFinite(value) && value > 0 ? value : DEFAULTS[key];
   }
@@ -380,7 +413,8 @@ function buildPayload(body, config) {
 
   const payload = {
     messages: [{ role: 'system', content: systemContent }, ...dialogue],
-    temperature: clampNumber(body.temperature, 0, 1.2, 0.8),
+    // Ігноруємо body.temperature: її задає лише сервер (LLM_TEMPERATURE).
+    temperature: config.temperature,
     max_tokens: Math.round(clampNumber(body.max_tokens, 16, config.maxTokens, 120)),
     stream: true,
   };
@@ -571,6 +605,34 @@ export function createLlmHandler(overrides = {}) {
         parsed = JSON.parse(rawBody.toString('utf8') || '{}');
       } catch {
         throw new HttpError(400, 'Некоректний JSON.');
+      }
+
+      // Зовнішня модерація: перевіряємо останню репліку дитини до відправки моделі.
+      if (isModerationEnabled(config)) {
+        const lastUser = Array.isArray(parsed?.messages)
+          ? [...parsed.messages].reverse().find((item) => item && item.role === 'user' && typeof item.content === 'string')
+          : null;
+        const text = String(lastUser?.content ?? '').trim();
+        if (text) {
+          try {
+            const verdict = await moderateText(text, config, controller.signal);
+            if (verdict.flagged) {
+              // Текст репліки не логуємо — лише категорію.
+              console.warn('[llm] модерація заблокувала репліку: ' + (verdict.reason || 'flagged'));
+              sendJson(res, 400, {
+                error: 'Про це краще поговорити з мамою, татом або іншим дорослим, якому ти довіряєш.',
+              });
+              return;
+            }
+          } catch (error) {
+            if (config.moderationFailMode === 'closed') {
+              console.error('[llm] модерація недоступна (fail-closed):', error?.message || error);
+              sendJson(res, 503, { error: 'Герой зараз відпочиває. Спробуйте за хвилину.' }, { 'Retry-After': '5' });
+              return;
+            }
+            console.warn('[llm] модерація недоступна (fail-open):', error?.message || error);
+          }
+        }
       }
 
       const payload = buildPayload(parsed, config);

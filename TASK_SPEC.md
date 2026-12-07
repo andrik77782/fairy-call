@@ -12,7 +12,8 @@
   - Rate limit per IP: `RATE_LIMIT_MAX` (20) / `RATE_LIMIT_WINDOW_MS` (600000).
   - Глобальний `MAX_CONCURRENT` (4).
   - `MAX_BODY_BYTES` (32768), `maxMessages` 20, `maxMessageChars` 4000, `maxTotalChars` 8000.
-  - `max_tokens` clamp до `MAX_TOKENS` (160), temperature 0..1.2, `stream: true` примусово.
+  - `max_tokens` clamp до `MAX_TOKENS` (160), `stream: true` примусово; `temperature`
+    задає лише сервер (`LLM_TEMPERATURE`, 0.55), значення клієнта ігнорується.
   - System-повідомлення збирає СЕРВЕР: промпт героя (`server/characters.js`) + ім'я/вік + `SAFETY_RULES`. Клієнт надсилає лише `characterId`, `childName`, `childAge`, `messages`; `role: "system"` відхиляється.
   - `Authorization: Bearer <LLM_API_KEY>` додається ТІЛЬКИ на сервері.
   - Стрімить SSE без буферизації, скасовує upstream при відключенні клієнта, таймаут 90 с.
@@ -65,7 +66,15 @@
    `LLM_OUTPUT_GUARD=0` вимикає. SAFETY_RULES посилено: кризовий протокол (116 111,
    без обіцянок таємниці), заборона вигаданих адрес і «стеження».
    Red-team 5 героїв × 5 провокацій — повторно після змін.
-11. **Дрібні:** `X-Forwarded-Host` лише за довіреним проксі + перевірка схеми;
+11. **Модерація входу (опційно):** `server/moderation.js` викликає OpenAI-сумісний
+   `/v1/moderations` для останньої репліки дитини до відправки моделі; без
+   `MODERATION_URL` вимкнена. `MODERATION_FAIL_MODE=open|closed`, категорії
+   налаштовуються; текст не логується, лише категорія. Тести: блокування,
+   пропуск, fail-open, fail-closed.
+12. **Стабільний тунель:** `tools/setup_named_tunnel.ps1` створює named tunnel,
+   DNS-запис і конфіг; Access service token додається через `LLM_UPSTREAM_HEADERS`.
+   Quick tunnel — лише для тестів (ефемерний, відкритий, без гарантій SSE).
+13. **Дрібні:** `X-Forwarded-Host` лише за довіреним проксі + перевірка схеми;
    Upstash без креденшелів — голосна помилка на старті; `ALLOWED_ORIGINS` нормалізується;
    нецілий вік відкидається; ім'я для greeting санітизується на клієнті; згода
    скидається після «Нового дзвінка»; privacy-політика уточнена (хто обробляє,

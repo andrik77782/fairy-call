@@ -34,9 +34,18 @@ function llmProxyPlugin(mode) {
         maxConcurrent: num(env.MAX_CONCURRENT),
         maxBodyBytes: num(env.MAX_BODY_BYTES),
         maxTokens: num(env.MAX_TOKENS),
+        temperature: num(env.LLM_TEMPERATURE),
         maxAssistantMessages: num(env.MAX_ASSISTANT_MESSAGES),
         disableThinking: bool(env.LLM_DISABLE_THINKING),
         outputGuard: bool(env.LLM_OUTPUT_GUARD),
+        moderationUrl: env.MODERATION_URL || undefined,
+        moderationApiKey: env.MODERATION_API_KEY || undefined,
+        moderationModel: env.MODERATION_MODEL || undefined,
+        moderationTimeoutMs: num(env.MODERATION_TIMEOUT_MS),
+        moderationFailMode: env.MODERATION_FAIL_MODE || undefined,
+        moderationCategories: env.MODERATION_CATEGORIES
+          ? env.MODERATION_CATEGORIES.split(',').map((item) => item.trim()).filter(Boolean)
+          : undefined,
         allowedOrigins: env.ALLOWED_ORIGINS
           ? env.ALLOWED_ORIGINS.split(',').map((item) => item.trim()).filter(Boolean)
           : undefined,
