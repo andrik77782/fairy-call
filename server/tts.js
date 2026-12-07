@@ -68,8 +68,12 @@ export async function handleTts(req, res) {
     return;
   }
 
+  // OpenAI → при будь-якій невдачі fallback на безкоштовний Google,
+  // щоб герой не мовчав через ліміти або проблеми з ключем.
   try {
-    const buffer = hasKey ? await synthesizeOpenAi(text) : await synthesizeGoogle(text);
+    const buffer = hasKey
+      ? await synthesizeOpenAi(text).catch(() => synthesizeGoogle(text.slice(0, MAX_CHARS_GOOGLE)))
+      : await synthesizeGoogle(text);
     res.statusCode = 200;
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('Content-Length', String(buffer.length));
