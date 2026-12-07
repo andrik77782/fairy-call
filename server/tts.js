@@ -1,17 +1,19 @@
 /**
  * Серверний TTS: GET /api/tts?text=... → audio/mpeg.
  *
- * Використовує безкоштовний Google Translate TTS endpoint (без ключа).
- * Український голос там є завжди — на відміну від системного speechSynthesis,
- * де українського голосу часто немає взагалі (той штучно звучить).
+ * Два джерела голосу (вибір за TTS_API_KEY):
+ * - TTS_API_KEY задано → OpenAI TTS (нейромовлення, природній український голос).
+ *   Модель і голос — через TTS_MODEL / TTS_VOICE (за замовчуванням tts-1, alloy).
+ * - Без ключа → безкоштовний Google Translate TTS endpoint,
+ *   "дощовий" голос, але працює завжди.
  *
- * Обмеження endpoint'а: ~200 символів на запит і ~100 000 запитів/добу
- * з одного IP. Довші тексти клієнт розбиває на речення сам.
+ * Обмеження Google: ~200 символів на запит. OpenAI приймає до 4096.
  */
 
-const MAX_CHARS = 200;
+const MAX_CHARS_GOOGLE = 200;
+const MAX_CHARS_OPENAI = 4000;
 
-function buildUrl(text, voice) {
+function googleUrl(text) {
   const params = new URLSearchParams({
     ie: 'UTF-8',
     q: text,
@@ -22,15 +24,29 @@ function buildUrl(text, voice) {
     textlen: String(text.length),
     prev: 'input',
   });
-  if (voice) params.set('ue', voice);
   return 'https://translate.google.com/translate_tts?' + params.toString();
 }
 
-async function synthesize(text) {
-  const upstream = await fetch(buildUrl(text));
-  if (!upstream.ok) throw new Error('TTS upstream ' + upstream.status);
-  const buffer = Buffer.from(await upstream.arrayBuffer());
-  return buffer;
+async function synthesizeGoogle(text) {
+  const upstream = await fetch(googleUrl(text));
+  if (!upstream.ok) throw new Error('Google TTS upstream ' + upstream.status);
+  return Buffer.from(await upstream.arrayBuffer());
+}
+
+async function synthesizeOpenAi(text) {
+  const apiKey = process.env.TTS_API_KEY;
+  const model = process.env.TTS_MODEL || 'tts-1';
+  const voice = process.env.TTS_VOICE || 'alloy';
+  const upstream = await fetch('https://api.openai.com/v1/audio/speech', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + apiKey,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ model, voice, input: text, response_format: 'mp3' }),
+  });
+  if (!upstream.ok) throw new Error('OpenAI TTS upstream ' + upstream.status);
+  return Buffer.from(await upstream.arrayBuffer());
 }
 
 export async function handleTts(req, res) {
@@ -42,7 +58,9 @@ export async function handleTts(req, res) {
   }
 
   const url = new URL(req.url, 'http://localhost');
-  const text = String(url.searchParams.get('text') || '').trim().slice(0, MAX_CHARS);
+  const hasKey = Boolean(process.env.TTS_API_KEY);
+  const maxChars = hasKey ? MAX_CHARS_OPENAI : MAX_CHARS_GOOGLE;
+  const text = String(url.searchParams.get('text') || '').trim().slice(0, maxChars);
   if (!text) {
     res.statusCode = 400;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -50,10 +68,8 @@ export async function handleTts(req, res) {
     return;
   }
 
-  const voice = url.searchParams.get('voice') || undefined;
-
   try {
-    const buffer = await synthesize(text, voice);
+    const buffer = hasKey ? await synthesizeOpenAi(text) : await synthesizeGoogle(text);
     res.statusCode = 200;
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('Content-Length', String(buffer.length));
