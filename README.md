@@ -34,7 +34,9 @@ LLM_UPSTREAM_URL=http://127.0.0.1:10100/v1/chat/completions npm start
   і `SAFETY_RULES` збирає сервер (`server/characters.js`), тому підмінити роль
   через `system`-повідомлення неможливо.
 - POST без `Origin` відхиляється; IP для ліміту не береться з `X-Forwarded-For`,
-  якщо це не налаштовано явно.
+  якщо це не налаштовано явно. За TLS-проксі (Caddy/Nginx/Cloudflare/тунель)
+  обов'язково задайте `TRUST_PROXY=1` або `TRUSTED_IP_HEADER`, інакше same-origin
+  POST з `https` отримає 403 — сервер попереджає про це на старті.
 - Ліміти запитів, розміру тіла й токенів — у проксі; для Vercel — Upstash-ліміт.
 - `npm run build` падає, якщо в `dist/` знайдено ключ.
 

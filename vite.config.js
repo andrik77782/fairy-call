@@ -3,10 +3,16 @@ import react from '@vitejs/plugin-react';
 import { createLlmHandler } from './server/llmProxy.js';
 
 const num = (value) => (value === undefined || value === '' ? undefined : Number(value));
-const bool = (value) =>
-  value === undefined || value === ''
-    ? undefined
-    : !['0', 'false', 'no', 'off'].includes(String(value).toLowerCase());
+// Той самий строгий парсер, що envBool() у server/llmProxy.js:
+// true лише для 1/true/yes/on, false — для 0/false/no/off, решта — не задано.
+const bool = (value) => {
+  if (value === undefined || value === '') return undefined;
+  const normalized = String(value).toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) return true;
+  if (['0', 'false', 'no', 'off'].includes(normalized)) return false;
+  console.warn(`[fairy-call] невідоме значення прапорця "${value}" — ігнорую`);
+  return undefined;
+};
 
 /**
  * У dev-режимі /api/llm обробляє ТОЙ САМИЙ проксі, що і в проді.

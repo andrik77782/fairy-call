@@ -151,6 +151,19 @@ server.listen(port, host, () => {
   console.log(`[fairy-call] http://${host}:${port} (dist: ${root})`);
   console.log('[fairy-call] LLM проксі: /api/llm → ' + (process.env.LLM_UPSTREAM_URL || 'http://127.0.0.1:10100/v1/chat/completions'));
   if (!process.env.LLM_API_KEY) console.log('[fairy-call] LLM_API_KEY не задано (локальний llama-server без ключа).');
+
+  const trustProxy = ['1', 'true', 'yes', 'on'].includes(String(process.env.TRUST_PROXY ?? '').toLowerCase());
+  const trustedHeader = process.env.TRUSTED_IP_HEADER;
+  if (trustedHeader) {
+    console.log('[fairy-call] IP для ліміту: заголовок ' + trustedHeader + ', Origin: довіряємо проксі.');
+  } else if (trustProxy) {
+    console.log('[fairy-call] IP для ліміту: X-Forwarded-For (TRUST_PROXY).');
+  } else {
+    console.log(
+      '[fairy-call] IP/Origin: сокет напряму. Якщо попереду TLS-проксі (Caddy/Nginx/Cloudflare), ' +
+        'задайте TRUST_PROXY=1 або TRUSTED_IP_HEADER, інакше same-origin POST з https отримає 403.'
+    );
+  }
 });
 
 function shutdown(signal) {

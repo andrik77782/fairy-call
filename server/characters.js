@@ -43,8 +43,15 @@ export function sanitizeChildName(value) {
 }
 
 export function sanitizeChildAge(value) {
-  const parsed = typeof value === 'number' ? value : Number(String(value ?? '').trim());
-  // Лише ціле в межах 2–14; 7.9 і "сім" відкидаємо.
+  let parsed;
+  if (typeof value === 'number') {
+    parsed = value;
+  } else if (typeof value === 'string' && /^\d{1,2}$/.test(value.trim())) {
+    parsed = Number(value.trim());
+  } else {
+    // "1e1", "0x7", [7], "сім" тощо — не вік.
+    return null;
+  }
   if (!Number.isInteger(parsed) || parsed < MIN_AGE || parsed > MAX_AGE) return null;
   return parsed;
 }

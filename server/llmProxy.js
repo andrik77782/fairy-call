@@ -72,6 +72,7 @@ export function configFromEnv() {
     maxConcurrent: envInt('MAX_CONCURRENT'),
     maxBodyBytes: envInt('MAX_BODY_BYTES'),
     maxTokens: envInt('MAX_TOKENS'),
+    maxAssistantMessages: envInt('MAX_ASSISTANT_MESSAGES'),
     allowedOrigins: envList('ALLOWED_ORIGINS'),
     upstreamTimeoutMs: envInt('UPSTREAM_TIMEOUT_MS'),
     requireOrigin: envBool('REQUIRE_ORIGIN'),
@@ -91,6 +92,7 @@ function normalizeOriginEntry(value) {
   try {
     return new URL(text).origin;
   } catch {
+    console.warn('[llm] ALLOWED_ORIGINS: пропускаю некоректне значення "' + text + '" (потрібна схема, напр. https://site)');
     return '';
   }
 }
@@ -181,9 +183,8 @@ function parseOrigin(value) {
 function isSameOrigin(req, originUrl, config) {
   if (!originUrl) return false;
   const trustForwarded = config.trustProxy || Boolean(config.trustedIpHeader);
-  const host = trustForwarded
-    ? req.headers['x-forwarded-host'] || req.headers.host
-    : req.headers.host;
+  const forwardedHost = trustForwarded ? firstHeaderValue(req.headers['x-forwarded-host']) : '';
+  const host = forwardedHost || req.headers.host;
   if (typeof host !== 'string' || originUrl.host !== host) return false;
 
   // Схема: за довіреним проксі беремо X-Forwarded-Proto, інакше — сокет.
@@ -358,7 +359,7 @@ function createUpstashLimiter(config) {
   const script =
     "local c = redis.call('INCR', KEYS[1]) " +
     "if c == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end " +
-    'return c';
+    'return {c, redis.call(\'PTTL\', KEYS[1])}';
 
   return async function check(ip) {
     const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
@@ -375,10 +376,15 @@ function createUpstashLimiter(config) {
     });
     if (!response.ok) throw new Error('upstash HTTP ' + response.status);
     const data = await response.json();
-    const count = Number(data && data.result);
+    const result = data && data.result;
+    const count = Number(Array.isArray(result) ? result[0] : result);
     if (!Number.isFinite(count)) throw new Error('upstash: некоректна відповідь');
     if (count > config.rateLimitMax) {
-      return { ok: false, retryAfter: Math.max(1, Math.ceil(config.rateLimitWindowMs / 1000)) };
+      const ttl = Number(Array.isArray(result) ? result[1] : NaN);
+      const retryAfter = Number.isFinite(ttl) && ttl > 0
+        ? Math.max(1, Math.ceil(ttl / 1000))
+        : Math.max(1, Math.ceil(config.rateLimitWindowMs / 1000));
+      return { ok: false, retryAfter };
     }
     return { ok: true };
   };

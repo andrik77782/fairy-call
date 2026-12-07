@@ -222,7 +222,8 @@ test('спільний ліміт через Upstash REST', async (t) => {
     const next = (counts.get(key) ?? 0) + 1;
     counts.set(key, next);
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ result: next }));
+    // Реальний Upstash повертає те, що віддав Lua: [count, pttl].
+    res.end(JSON.stringify({ result: [next, 2400] }));
   });
   const upstashPort = await listen(upstash);
   const upstream = await startMockUpstream();
@@ -240,7 +241,10 @@ test('спільний ліміт через Upstash REST', async (t) => {
 
   assert.equal((await post(proxy.port, validBody())).status, 200);
   assert.equal((await post(proxy.port, validBody())).status, 200);
-  assert.equal((await post(proxy.port, validBody())).status, 429);
+  const limited = await post(proxy.port, validBody());
+  assert.equal(limited.status, 429);
+  // Retry-After береться із залишку TTL (2.4 с → 3 с), а не з повного вікна.
+  assert.equal(limited.headers.get('retry-after'), '3');
 });
 
 test('некоректні запити відхиляються', async (t) => {
